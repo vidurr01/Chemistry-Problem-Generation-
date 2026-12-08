@@ -1,439 +1,496 @@
 # JEE Advanced Chemistry Question Generator
 
-A pipeline that builds JEE-Advanced-style chemistry questions and **measures** how hard
-each one is before it enters the dataset. The answer to every question comes from a
-**deterministic chemistry engine**, never from a model; models only pick inputs, write
-the question, read it back, solve it as students would, and explain their failures. A
-question is kept when the weakest solver on the difficulty ladder **fails it**: the ladder
-measures difficulty only (the answer is already the engine's, run by the solving program), and
-the hint tests sort out failures caused by wording or by a wrong engine answer rather than
-deciding acceptance. Subjects: **physical** (wired end to end), **inorganic** and **organic**
-(engines being built; the batch driver reports and skips them until they exist).
+A pipeline that writes JEE-Advanced-style chemistry questions for **physical**, **inorganic** and
+**organic** chemistry, and measures each one before it enters the dataset.
+
+The answer key never comes from a language model. It is computed in code: a chemistry engine for
+physical formulas, property tables for inorganic species, and RDKit reaction rules for organic
+schemes. Models only design and write the question, solve it as a student would, and explain
+their mistakes. Everything that decides acceptance (grading, checks, the key) runs in code.
 
 ---
 
-## The generation loop (`run_groundup_final.py`)
+## Contents
 
-Computed questions are made **question first** by default (`core/pipeline/qfirst.py`). `docs/PIPELINE.md`
-maps every stage to the function and file that does it.
+1. [How it works](#how-it-works)
+2. [Quick start](#quick-start)
+3. [Commands](#commands)
+4. [The three subjects](#the-three-subjects)
+5. [Models](#models)
+6. [Checks and acceptance](#checks-and-acceptance)
+7. [Results and human review](#results-and-human-review)
+8. [Calibration](#calibration)
+9. [Knowledge base](#knowledge-base)
+10. [Repository layout](#repository-layout)
+11. [Documentation](#documentation)
+12. [Operational notes](#operational-notes)
 
-```
-Draw               3-5 engine formulas at random (each shares a quantity with one already drawn);
-   │               Jev scores 6 such sets and the best is used (core/pipeline/qf_draw.py)
-Twist              drawn at random: inverse, two-state ratio, two-state difference, simultaneous,
-   │               condition
-Design             Gemini 3.1 Pro (thinking level "low") plans ONE design around a hidden link;
-   │               Jev checks it with cut-offs calibrated on real JEE designs; rejected → new draw
-Write              Gemini 3.7 Flash writes the question with every number as a blank [[name]] and a
-   │               realistic range for it (a fixed value only for a value of the substance itself),
-   │               plus a range for the answer; broken blanks go straight back to the writer;
-   │               Jev's level check (calibrated on real papers) sends a JEE Main-level draft back
-Solve (coder 2)    GPT-6 Luna writes solve() from the question WITH ITS BLANKS, before any number
-   │               exists: it calls only the drawn formulas (step_<tx>), find(), solve_for() and
-   │               simple relations; a probe runs it on values from the ranges (core/engine/sandbox.py)
-Numbers (coder 1)  code, not a model: value sets drawn in the ranges run through that program until
-   │               one gives an answer in the answer range that rounding moves by at most 2 %, that
-   │               at least 2 typical mistakes change, and that uses every picked value; only then
-   │               are the numbers printed in the question
-Checks             every formula's result matters; no intermediate stated; constants stated; not a
-   │               copy of an example or of an accepted question; Jev's coherence check (calibrated)
-Duplicate check → ladder → grading (code) → hints → accept   (as below)
-Too easy           Jev gives each of 8 cases the probability that it made the question easy; code
-   │               applies the likeliest unused one (new twist, one more formula) and the writer
-   │               rewrites (core/pipeline/refine.py); up to 3 rounds
-Unclear wording / duplicate → the writer rewrites
-```
+---
 
-The answer is the engine's: the program's chemistry is the engine's steps, run on exactly the values
-the question prints. `--flow engine` runs the older engine-first loop:
+## How it works
+
+Every subject follows the same **question-first** pattern. Only the draw and the way the key is
+computed differ between subjects.
 
 ```
-Graph walk         the subject's knowledge graph; chains that the engine can compute and
-                   that stay one coherent problem; least-used edges and rare trap types first
+Draw        pick the chemistry: formulas (physical), a reaction chain (inorganic),
+   │        or a start molecule and a 4-6 step scheme (organic)
+Design      the designer plans ONE question around a hidden link; Jev checks the design
    │
-Blackboard         per-question notebook every stage writes to
+Write       the writer writes the stem (and options as checkable claims)
    │
-Inputs             generator (Gemini 3.7 Flash) proposes a scenario and a value for every
-                   input — or vetoes a chain it cannot make coherent
+Key         code computes the answer: a program over engine steps (physical),
+   │        or code decides every claim (inorganic, organic)
+Checks      no stated intermediate, every step matters, not a copy, coherent, level check
    │
-Engine             code computes the answer, the step-by-step trace, and the traps (the
-                   wrong final answers that typical mistakes lead to)
+Judge       duplicate check → solver ladder (closed book, weakest first) →
+   │        grading by code → insight-hint tests
+   ├─ weakest solver solves it  → too easy → refine (new twist / one more step), up to 3 rounds
+   └─ weakest solver fails it   → accepted
    │
-Form               the chain asked forward, or backwards (an input from the result), in
-                   two states (a ratio), or with two shared unknowns; trees and conditions
-                   (two systems made equal) are their own question ideas
-   │
-Duplicate check    same engine steps and same inputs as an accepted question → new inputs,
-                   before any model is paid to write or solve it
-   │
-Stem               generator writes the question around those exact inputs
-   │
-Chemistry gate     extractor (DeepSeek V4 Flash) copies the stated facts into a form;
-                   code checks every value, constant and the asked quantity
-   │
-Ladder             Granite 4.2 8B → GLM-5.3-Flash → MiniMax M3, weakest first; each step is
-                   called only if every step below failed; closed book (question only)
-   │
-Grading            code only: solved = the answer is within tolerance (1 %) of the key;
-                   option letters and text answers by their shape; an answer code cannot
-                   read counts as not solved
-   │
-   ├─ Granite solves    too easy → refiner (Gemini 3.8 Flash) reads how it solved it →
-   │                    new inputs or reworded (at most 3 rounds per chain)
-   └─ Granite fails     label = first step that solves it (GLM: advanced or hard Mains, decided
-                        by Jev's level check; MiniMax: advanced medium; none: hard advanced);
-                        hint test on each failed step: the insight hint (written by code)
-                        names the kind of step; graded by code; the question is accepted
-   │
-Accept             record + readable solution (Gemini 3.8 Flash; every calculation checked
-                   in code, then by the solution checker, Claude Haiku 5.5) + coverage + results/
+Save        question + readable solution (every calculation checked in code,
+            then by the solution checker) → outputs/ and results/
 ```
 
-**Commitments enforced in code**
+### Commitments enforced in code
 
-1. **The answer key is computed.** The engine works from the inputs the question states;
-   the gate proves the stem states exactly those inputs. No model writes or approves a key.
-2. **No model checks its own family's work.** Gemini designs and writes, DeepSeek extracts,
-   OpenAI (GPT-6 Luna) writes the solving program, IBM/Z.ai/MiniMax solve, Claude checks the
-   written solution, Jev (TypeSafe) judges fit, level and coherence.
-3. **Facts are never overwritten by judgements.** Each council member's record keeps the
-   raw `answer_matches` and `counts_as_solved` (the same thing since grading is code only); a question keeps
-   `council_n_correct` beside `council_n_solved`.
+1. **The key is computed.** No model writes or approves an answer key.
+2. **No model checks its own family's work.** Google designs and writes, OpenAI writes the
+   solving program, IBM / Z.ai / MiniMax solve, Anthropic checks the written solution, Qwen
+   checks the solvers' traces, and Jev (TypeSafe) judges fit, level and coherence.
+3. **Grading is code only.** Solved means the answer is within 1 % of the key (option letters and
+   text answers are matched by shape). An answer code cannot read counts as not solved.
+4. **Failed runs are held, never dropped.** A question whose solver calls fail is parked and
+   re-judged; after repeated failures it moves to an on-hold file for later reruns.
+5. **Facts are never overwritten by judgements.** Each solver's record keeps the raw
+   `answer_matches` and `counts_as_solved`; a question keeps `council_n_correct` beside
+   `council_n_solved`.
+
+### Why the ladder and the hint tests
+
+The ladder measures how hard a question is; it never decides the answer, which is already
+computed. Solvers are called weakest first, and a stronger one is called only when every weaker
+one failed, so most questions cost one cheap call. A failure can mean the question is hard, but
+it can also mean the wording was unclear. The **insight hint** (written by code) names the kind of
+step the solver missed; if the solver then solves it, the failure came from that step, not from
+the wording.
+
+`docs/PIPELINE.md` maps every stage to the function and file that does it.
 
 ---
 
 ## Quick start
 
-**Prereqs:** Python 3.12+ (the code uses f-string syntax older versions reject), an
-[OpenRouter](https://openrouter.ai/) key (`OPENROUTER_KEY`). An [airouter.in](https://airouter.in/) key
-(`AIROUTER_KEY`) is optional: it is used when OpenRouter runs out of credit.
+**Requirements:** Python 3.12+, an [OpenRouter](https://openrouter.ai/) key. An
+[airouter.in](https://airouter.in/) key is optional and is used when OpenRouter runs out of credit.
 
 ```bash
-pip install -r requirements.txt
-cp .env.example .env         # then put your key in it:  OPENROUTER_KEY=...
+pip install -r requirements.txt      # openai, sympy, scipy, pint, rdkit, reportlab
+cp .env.example .env                 # then set OPENROUTER_KEY=... (and optionally AIROUTER_KEY=...)
 ```
 
-`.env` is **gitignored** — never commit keys.
+`.env` is gitignored. Never commit keys.
 
 **Generate one question:**
+
 ```bash
 python run_groundup_final.py --subject physical
-python run_groundup_final.py --subject physical --chapter "Chemical Kinetics & Nuclear Chemistry"
+python run_groundup_final.py --subject inorganic
+python run_groundup_final.py --subject organic
 ```
 
-**Generate several, with a spending cap:**
+**Generate a batch with a spending cap (US dollars, as OpenRouter reports it):**
+
 ```bash
-python generate_questions.py --physical 5 --max-spend 2.00
+python generate_questions.py --physical 5 --inorganic 5 --organic 5 --max-spend 2.00
 ```
 
-Each run prints what it spent (as OpenRouter reports it). The batch driver appends the full
-console to `outputs/batch_run.log`, retries a subject until its target is met or
-`--max-consecutive-failures` runs in a row accept nothing, and stops at `--max-spend`.
+**Run the offline tests (no API calls):**
 
-**Review:**
 ```bash
-python tools/evaluate.py --subject physical       # acceptance, solved vs correct, traps, spend
-python tools/results.py queue                     # items code could not settle
-python tools/results.py pending                   # questions awaiting a human score
-```
-
-**One stage at a time** (prints everything each stage read and produced, and its cost):
-```bash
-python tools/step_by_step.py draw      # then design, write, solve, numbers, check, judge, save, solution
-python tools/step_by_step.py real      # a random real JEE Advanced question through the pipeline (never saved)
-```
-
-**Tests (no API calls, about 100 s):**
-```bash
-python -m unittest discover -s tests -t .      # 414 tests
-python tools/audit_engine.py                   # every physical chain of up to 3 steps; 0 flags expected
+python -m unittest discover -s tests -t .
+python tools/audit_engine.py            # checks every physical chain of up to 3 steps
 ```
 
 ---
 
-## Curated Question Datasets
+## Commands
 
-The final question sets are in `results/`. The 27 questions below were generated and accepted by
-the pipeline as it was before the engine redesign (model-written keys, Mains-level council); new
-acceptances are added with the engine fields described above. On each acceptance the question is written to `outputs/` (the raw run log)
-and also copied into `results/generated_questions_<subject>_final.json` with empty human-eval
-slots (`human_eval_score`, `human_eval_level`, `human_eval_rationale`). Existing results and their
-scores are never overwritten. Manage the review with `tools/results.py`:
+### `run_groundup_final.py` — one question
+
+| Flag | Meaning |
+|---|---|
+| `--subject {physical,inorganic,organic}` | subject (default `physical`) |
+| `--chapter "<name>"` | restrict draws to one chapter of the subject's graph |
+| `--seed N` | random seed |
+| `--max-run-spend USD` | start no new draw or refinement round past this spend (default 0.45; 0 = no cap) |
+| `--flow {question,engine}` | physical: question first (default) or the older engine-first loop |
+| `--kind {auto,chains,facts}` | physical: chain question or fact (statement) question |
+| `--designer MODEL`, `--coder MODEL` | try another OpenRouter model for one run |
+| `--rerun-held` | judge every on-hold question again first (e.g. after a fix) |
+| `--resume` | organic: continue from the stage where the last run stopped |
+
+### `generate_questions.py` — batches
+
+| Flag | Meaning |
+|---|---|
+| `--physical N --inorganic N --organic N` | questions per subject |
+| `--physical-chapter`, `--inorganic-chapter`, `--organic-chapter` | per-subject chapter limit |
+| `--order` | subject order (default `organic,inorganic,physical`) |
+| `--max-spend USD` | stop the batch at this total spend |
+| `--max-consecutive-failures N` | give up on a subject after N runs in a row accept nothing (default 6) |
+| `--child-timeout S` | time limit per run (default 1800 s) |
+
+The full console of every run is appended to `outputs/batch_run.log`.
+
+### Review and inspection tools
 
 ```bash
-python tools/results.py pending                                   # questions still awaiting a human score
-python tools/results.py score <question_id> 3 --rationale "..."  # 0-3; level label set from the score
-python tools/results.py reject <question_id> --reason "..."      # remove from the final set; never re-added
-python tools/results.py promote                                   # copy any missing accepted questions over
+python tools/evaluate.py --subject physical      # acceptance, solved vs correct, traps, spend
+python tools/results.py pending                  # questions awaiting a human score
+python tools/results.py score <id> 3 --rationale "..."   # 0-3 human score
+python tools/results.py reject <id> --reason "..."       # remove from the final set (never re-added)
+python tools/results.py promote                  # copy missing accepted questions into results/
+python tools/results.py queue                    # items code could not settle
+python tools/results.py dismiss <reason> <subject> <item_id> --note "..."
+
+python tools/step_by_step.py draw                # physical, one stage at a time:
+                                                 # draw, design, write, solve, numbers, check, judge, save, solution
+python tools/step_by_step.py real                # a real JEE Advanced question through the pipeline (never saved)
 ```
 
-`results/rejected.json` lists the questions left out of the final sets, so `promote` never adds them back.
+### Environment switches
 
-| File | Subject | Count | Chapter |
-|---|---|---|---|
-| `results/generated_questions_organic_final.json` | Organic Chemistry | **10** | Hydrocarbons |
-| `results/generated_questions_inorganic_final.json` | Inorganic Chemistry | **10** | Hydrolysis |
-| `results/generated_questions_physical_final.json` | Physical Chemistry | **7** | Chemical Kinetics & Nuclear Chemistry |
-
-The raw acceptance logs and attempt histories from generation runs are written to `outputs/`:
-- `generated_questions_<subject>.json`: All accepted candidates passing the gate during runs.
-- `generated_questions_<subject>_attempts.jsonl`: Full trace of every iteration attempt (passes, rejections, council ratings, blackboard state).
-- `batch_run.log`: Timestamped run logs from `generate_questions.py`.
-
-### Human Evaluation & Scoring (n = 27)
-
-All 27 curated benchmark items were evaluated and tagged with expert human scores:
-- **0 = Wrong**: Question generated is chemically or mathematically incorrect / contradictory.
-- **1 = JEE Mains level**: Multi-step competition level (standard reaction mechanisms, typical regioselectivity, multi-formula calculations).
-- **2 = Between JEE Mains and JEE Advanced level**: Questions that are medium level JEE Mains and easy level JEE Advanced (or borderline JEE Advanced)
-- **3 = JEE Advanced level**: Multi-concept integration, deep stereochemical/conformational analysis, complex coupled kinetics, or non-obvious inorganic equilibria.
-
-| Subject | Total | Score 0 (Wrong) | Score 1 (JEE Mains) | Score 2 (Between JEE Mains and JEE Advanced) | Score 3 (JEE Advanced) | Mean Score (0–3) |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Organic Chemistry** | 10 | 0 (0.0%) | 1 (10.0%) | 7 (70.0%) | 2 (20.0%) | **2.10** |
-| **Inorganic Chemistry** | 10 | 0 (0.0%) | 2 (20.0%) | 5 (50.0%) | 3 (30.0%) | **2.00** |
-| **Physical Chemistry** | 7 | 0 (0.0%) | 2 (28.6%) | 3 (42.9%) | 2 (28.6%) | **1.71** |
-| **Overall Dataset** | **27** | **0 (0.0%)** | **5 (18.5%)** | **15 (55.6%)** | **7 (25.9%)** | **1.96** |
-
-Each item in `results/generated_questions_*_final.json` contains `human_eval_score`, `human_eval_level`, and `human_eval_rationale`.
+| Variable | Effect |
+|---|---|
+| `OPENROUTER_KEY` | required |
+| `AIROUTER_KEY` | optional fallback router |
+| `LLM_ROUTER=airouter` | send calls to airouter.in instead of OpenRouter |
+| `PHYS_FIT=off` | skip Jev's formula-fit scoring in physical draws |
+| `INORG_ONLY=products\|system\|list` | make only that inorganic question kind |
 
 ---
 
-## Models (OpenRouter first; airouter.in once OpenRouter runs out of credit)
+## The three subjects
+
+### Physical — formulas and a solving program
+
+| Stage | What happens | File |
+|---|---|---|
+| Draw | 3-5 engine formulas, each sharing a quantity with one already drawn; Jev scores 6 sets, the best is used; a twist is drawn (inverse, ratio, difference, simultaneous, condition) | `core/pipeline/qf_draw.py` |
+| Design | one design around a hidden link; Jev checks it with cut-offs calibrated on real JEE designs | `qf_design.py` |
+| Write | every number is a blank `[[name]]` with a realistic range, plus a range for the answer | `qf_writer.py` |
+| Solve | the coder writes `solve()` from the question **with its blanks**, before any number exists; it may call only the drawn engine formulas | `qf_coder.py`, `core/engine/sandbox.py` |
+| Numbers | code (no model) picks values until the answer is in range, robust to rounding (≤ 2 %), changed by at least 2 typical mistakes, and uses every value | `qf_numbers.py` |
+| Checks | no stated intermediate, every formula matters, not a copy; Jev coherence and level checks | `qf_checks.py` |
+| Refine | too easy → Jev ranks 8 reasons; code applies the likeliest (new twist, one more formula); up to 3 rounds | `refine.py`, `qfirst.py` |
+
+**Why the program is written before the numbers.** The coder sees only blanks, so it cannot
+work backwards from a chosen answer; it must encode the chemistry the question describes. The
+numbers are then picked by code by running that program, so the printed values and the key always
+agree, and a value set is rejected if rounding moves the answer by more than 2 % or if typical
+mistakes would still give the right answer.
+
+#### The physical engine (`core/engine/`)
+
+Every computable concept-book entry is a **step**: a computation between two graph nodes, with its
+inputs, its answer, the constants a question must state, and the typical mistakes a student makes
+at that step. Chaining steps wires each step's outputs into the next by name; the inputs left over
+are exactly what the question must give.
+
+- **Traps are computed, not described.** Each mistake's wrong value is run through the rest of the
+  chain, so a trap is the final answer a student making that mistake would write.
+- **Coherence.** Steps link only through the same quantity (a rate-increase factor is not a rate
+  constant; ΔT is not an osmotic pressure), role tags keep one substance through a chain (a
+  titration's NaOH cannot become a dissociating gas), and chains cross chapters only along bridges
+  where the quantity means the same thing.
+- **Constants are always stated** (R, F, N_A, half-lives, molar volume, atomic masses), so a
+  convention can never turn a right answer wrong. So is any value books disagree on (C_v of a
+  linear triatomic gas is stated as 7R/2).
+- **Nothing stated twice.** A question never states a value its other data already fix. A step
+  hands on what it fixes (a Nernst EMF's 298 K, a cell's ΔS) and derives what follows (n of a gas
+  from P, V, T). `tools/audit_engine.py` checks every chain of up to three steps offline.
+
+The engine holds **311 physical steps** across all twelve chapters, including every formula used
+by the JEE Advanced physical questions of 2012-2025 (`docs/advanced_formula_map.md`).
+The 82 concept-book entries that are facts, classifications or plot readings can become **fact
+questions**: four statements built by code from category tables or true/false pools, asked as
+"one or more correct", "exactly one correct" or "exactly one incorrect". They are off by default
+(`fact_share` 0 in `subject_config.py`); `--kind facts` makes one.
+
+#### The older engine-first flow (`--flow engine`)
+
+Before question-first, physical questions were made engine first: walk the knowledge graph for a
+chain the engine can compute, let the writer pick a value for every input, compute the answer and
+traps, then write the stem around those exact inputs. A **chemistry gate** checked the stem: an
+extractor model copied the stated facts into a form, and code compared every value (within 0.1 %),
+the asked quantity and every constant; a mismatch made the writer rewrite the stem. The flow is
+kept for comparison and its tests.
+
+### Inorganic — reaction chains and code-checked claims
+
+A random walk of 2-4 reactions in the inorganic graph, kept only if a later species has a property
+code can compute. The designer picks which species stay hidden, what is asked and the format
+(`msq`, `mcq_correct`, `mcq_incorrect`, `count`, `identify`); the writer writes every option as a
+**claim** (species, property, value), and code decides each claim from the property tables in
+`core/engine/inorganic/`.
+
+Question kinds: **hidden products** (`inorg_products.py`) and **one reaction system with products
+as letters** (`inorg_system.py`); a species-list kind (`inorg_list.py`) exists but is off by default.
+Flow: `core/pipeline/inorg_qfirst.py`.
+
+### Organic — reaction schemes computed with RDKit
+
+A real starting molecule (`core/engine/organic/pool.py`) and a 4-6 step scheme with one or two
+branch points. Every step is computed by an RDKit rule (174 rules in `core/engine/organic/rules.py`),
+and compounds are labelled P, Q, R, …. Code prints the scheme; the writer writes the lead and the
+options as claims; code decides every claim (structure, formula, stereocentres, tests, …).
+A blind per-step check holds any scheme whose step another model does not confirm.
+
+Formats: `msq`, `mcq_correct`, `count`, `integer`. Flow: `core/pipeline/org_qfirst.py`.
+
+---
+
+## Models
+
+All calls go through OpenRouter first and airouter.in when OpenRouter runs out of credit. The
+roster lives in `core/models.py`.
 
 | Role | Model | Does |
-|------|-------|------|
-| Designer | `google/gemini-3.1-pro-preview` (thinking level "low") | question first: one design per draw, around a hidden link |
-| Writer (generator) | `google/gemini-3.7-flash` | question first: the question with blanks and ranges, every rewrite; engine first: inputs and stems; clarification hints |
-| Coder | `openai/gpt-6-luna` | question first: writes `solve()` from the question with its blanks |
-| Number step | code, no model | picks the values in the writer's ranges (`qf_numbers.pick_numbers`) |
-| Jev | `typesafe/jev-1.14` (OpenRouter Decisions API) | formula fit, design check, level check, coherence check, why a question was too easy |
-| Ladder | `ibm-granite/granite-4.2-8b` → `z-ai/glm-5.3-flash` → `minimax/minimax-m3` | closed-book solves, weakest first; the first step decides too easy / accepted, the first to solve gives the difficulty label |
-| Solution checker | `anthropic/claude-haiku-5.5` | checks the written solution line by line, accepted questions only |
-| Solution writer | `google/gemini-3.8-flash` | readable solution, accepted questions only; never grades |
-| Refiner | `google/gemini-3.8-flash` | engine first only: too easy → new inputs or rewording |
-| Extractor | `deepseek/deepseek-v4-flash-0731` | engine first only: chemistry gate, copies stated facts into a form |
+|---|---|---|
+| Designer | `google/gemini-3.1-pro-preview` | plans one question per draw |
+| Writer | `google/gemini-3.7-flash` | writes the question and every rewrite |
+| Coder | `openai/gpt-6-luna` | physical: writes the solving program; organic: blind step check |
+| Jev | `typesafe/jev-1.14` (Decisions API) | formula fit, design, level and coherence checks, why a question was too easy |
+| Ladder | `ibm-granite/granite-4.2-8b` → `z-ai/glm-5.3-flash` → `minimax/minimax-m3` | closed-book solves, weakest first; each step runs only if the steps below failed |
+| Trace checker | `qwen/qwen3.8-flash` | reads the solvers' working to tell a hard question from a flawed one |
+| Solution writer | `google/gemini-3.8-flash` | readable solution for accepted questions |
+| Solution checker | `anthropic/claude-haiku-5.5` | checks the written solution line by line |
+| Extractor | `deepseek/deepseek-v4-flash-0731` | physical engine-first flow only: chemistry gate |
 
-The roster lives in `core/models.py`.
-
----
-
-## The engine (`core/engine/`)
-
-Every computable concept-book entry is a **step**: a computation between two graph nodes
-with its inputs, its answer, the constants a question must state, and the typical mistakes
-a student makes at that step. Chaining steps wires each step's outputs into the next by
-name; the inputs left over are exactly what the question must give.
-
-- **Traps** are computed, not described: each mistake's wrong value is run through the rest
-  of the chain, so a trap is the final answer a student making that mistake would write.
-- **Coherence**: steps link only through the same quantity (a rate-increase factor is not a
-  rate constant; ΔT is not an osmotic pressure), role tags keep one substance through a chain
-  (a titration's NaOH cannot become a dissociating gas), and chains cross chapters only along
-  bridges where the quantity means the same thing.
-- **Constants** (R, F, N_A, half-lives, molar volume, atomic masses) are always stated in the
-  question, so a convention can never turn a right answer wrong. So is any value books
-  disagree on (C_v of a linear triatomic gas is stated as 7R/2).
-- **Nothing stated twice**: a question never states a value its other data already fix. A
-  step hands on what it fixes (a Nernst EMF's 298 K, a cell's ΔS), derives what follows (n
-  of a gas from P, V, T), and a tree is refused if two branches could supply the same input.
-  `tools/audit_engine.py` checks every chain of up to three steps offline.
-
-Physical: 311 steps across all twelve chapters, including every formula the JEE Advanced
-physical questions of 2012-2025 use (`docs/advanced_formula_map.md`). Steps that cannot join a
-chain are asked on their own. The 82 entries that are facts, classifications or plot readings become
-**fact questions**: four statements built by code from category tables or true/false pools,
-asked as "one or more correct", "exactly one correct" or "exactly one incorrect", with the
-answer key as option letters. A quarter of physical runs make a fact question
-(`--kind facts|chains` forces one kind).
+The **difficulty label** saved with a question records which ladder step first solved it
+(`advanced`, `advanced_medium`, `hard_advanced`, `mains_hard`). The level of a question is set by
+the human score (see [Results](#results-and-human-review)).
 
 ---
 
-## Gates and review
+## Checks and acceptance
 
-- **Chemistry gate** — a model only copies; code compares every stated value (within 0.1%),
-  the asked quantity (picked from shuffled options) and every constant. A mismatch rewrites
-  the stem (original + 2 retries); an unreadable form goes to a review queue.
-- **Duplicate check** — a signature of the engine steps and every input; an accepted question
-  with the same signature is the same question.
-- **Review queues** — `outputs/queue_<reason>_<subject>.json` for `engine_unknown`,
-  `gate_unreadable`, `engine_wrong` and `objection_unresolved`; list with
-  `python tools/results.py queue`, clear a reviewed item with `dismiss`.
-- **Parking** — every attempt must be measured; if a solver call (ladder or hint re-solve)
-  fails, the question is parked in `outputs/pending_questions_<subject>.json` (exit 3) and judged
-  first on the next run. After 3 failed rechecks, or when it cannot be recomputed, it goes to
-  `outputs/on_hold_questions_<subject>.json`, never dropped; `--rerun-held` judges those again.
+- **Duplicate check** — a signature of the engine steps and inputs; organic also blocks schemes
+  sharing 3+ compounds with an accepted one.
+- **Ladder** — a question is accepted when the weakest solver (Granite) fails it, and too easy
+  when it solves it.
+- **Hint tests** — an insight hint written by code separates failures caused by wording from
+  failures caused by the step itself.
+- **Review queues** — `outputs/queue_<reason>_<subject>.json` (`engine_unknown`,
+  `gate_unreadable`, `engine_wrong`, `objection_unresolved`, `ladder_consensus`, `unconfirmed_key`,
+  `step_disagreement`, `question_flawed`); list with
+  `tools/results.py queue`, clear with `dismiss`.
+- **Parking** — if a solver call fails, the question is parked in
+  `outputs/pending_questions_<subject>.json` and judged first on the next run. After 3 failed
+  rechecks it moves to `outputs/on_hold_questions_<subject>.json`; `--rerun-held` judges those again.
 
 ---
 
-## Difficulty calibration & the anchor result
+## Results and human review
 
-To know how hard a *real* JEE Advanced question is for these models — the yardstick
-generated items are compared against — run the **anchor calibration**:
+Accepted questions are written to `outputs/generated_questions_<subject>.json` (raw run output,
+with a full attempt log in `*_attempts.jsonl`) and copied into the final sets in `results/` with
+empty human-review fields. Existing scores are never overwritten.
+
+| File | Subject | Questions |
+|---|---|:---:|
+| `results/generated_questions_physical_final.json` | Physical | 30 |
+| `results/generated_questions_inorganic_final.json` | Inorganic | 55 |
+| `results/generated_questions_organic_final.json` | Organic | 17 |
+| `results/rejected.json` | questions removed from the final sets | — |
+
+What each run writes to `outputs/`:
+
+| File | Contents |
+|---|---|
+| `generated_questions_<subject>.json` | every accepted question, with its engine trace, solver records and solution |
+| `generated_questions_<subject>_attempts.jsonl` | every attempt: passes, rejections, solver results, the per-question notebook |
+| `coverage_state_<subject>.json` | how often each edge, chapter and trap type was used, so rare ones are drawn first |
+| `pending_questions_*.json`, `on_hold_questions_*.json` | parked and held questions |
+| `queue_<reason>_<subject>.json` | review queues |
+| `batch_run.log` | timestamped console of `generate_questions.py` |
+
+**Human score (0-3)**, set with `tools/results.py score`:
+
+| Score | Meaning |
+|:---:|---|
+| 0 | Wrong — chemically or mathematically incorrect or contradictory |
+| 1 | JEE Mains level — multi-step, standard mechanisms or multi-formula calculations |
+| 2 | Between JEE Mains and JEE Advanced — medium Mains to easy or borderline Advanced |
+| 3 | JEE Advanced level — multi-concept integration, a non-obvious step |
+
+Each question stores `human_eval_score`, `human_eval_level` and `human_eval_rationale`.
+
+---
+
+## Calibration
+
+The yardstick is real JEE Advanced: `calibration/anchor_calibration.py` blind-solves real
+numerical questions (2021-2025, keys checked against published solutions) and grades them against
+the official key in code.
 
 ```bash
-python calibration/anchor_calibration.py
+python calibration/anchor_calibration.py --council --strong <model>   # same call as the ladder
+python calibration/anchor_calibration.py --set mains --council         # JEE Mains set instead
+python calibration/anchor_calibration.py --regrade                     # re-score saved answers, no API calls
 ```
 
-It blind-solves real JEE Advanced questions (no answer key) and grades against the
-**official key** with deterministic numeric matching. `--strong` / `--weak` choose the models
-(defaults: `openai/gpt-oss-120b`, `meta-llama/llama-3.2-3b-instruct`); each strong model's run is
-saved to its own `calibration/anchor_calibration_results_<model>.json`. `--council` solves with
-the generation council's own call (same prompt, token cap and reasoning effort), `--workers N`
-runs questions in parallel, and `--regrade` re-scores saved answers with the current keys and
-grader without calling any model. Answers are read with `core.answers.numeric_value`
-(fractions such as 11/51, × 10ⁿ, labels and units).
+It shows how hard real JEE Advanced questions are for the solver models: the yardstick that
+generated questions are compared against. Answers are read with `core.answers.numeric_value`
+(fractions such as 11/51, × 10ⁿ, labels and units). `--workers N` solves questions in parallel.
 
-The question set is the 2021–2025 numeric items. Its answer keys were checked against
-published solutions on 2026-10-14: eight keys were corrected and one transcription fixed
-(each change keeps `was` / `now` / `sources` in the question record), and five items are
-excluded via `exclude_reason` (missing paragraph text, a missing plot, or a disputed key).
-Current results, **n = 49**:
+The answer keys were checked against published solutions: eight keys were corrected and one
+transcription fixed (each change keeps `was` / `now` / `sources` in the question record), and five
+items are excluded through `exclude_reason` (missing paragraph text, a missing plot, or a disputed
+key).
 
-| Results file | Solver | Solve rate |
-|--------------|--------|------------|
-| `…_gpt_6_luna_council.json` | `gpt-6-luna` (council) | **92 %** (45/49) |
-| `…_qwen3_8_flash_council.json` | `qwen3.8-flash` (council) | **90 %** (44/49) |
-| `…_glm_5_3_flash_council.json` | `glm-5.3-flash` (council) | **71 %** (35/49) |
-| `…_gpt_oss_120b.json` | `gpt-oss-120b` | 61 % (30/49) |
-| `…_qwen3_235b_a22b_2507.json` | `qwen3-235b-a22b-2507` | 47 % (23/49) |
-| (weak baseline in the last two files) | `llama-3.2-3b` | 8 % (4/49) |
+Solve rates on the real numerical set (n ≈ 49; numeric-only, figure-dependent items dropped,
+so each rate is roughly ±7 points):
 
-Council members solving each question: 3 of 3 for 33 questions, 2 of 3 for 12, 1 of 3 for 1,
-0 of 3 for 3. So "too easy at 2 or more solved" would accept 4 of the 49 real Advanced
-questions (8 %), and "too easy only at 3 of 3" would accept 16 (33 %).
+| Model | Solved |
+|---|:---:|
+| `gpt-6-luna` | 45 / 49 (92 %) |
+| `qwen3.8-flash` | 44 / 49 (90 %) |
+| `qwen3.5-35b-a3b` | 42 / 48 (88 %) |
+| `minimax-m3` | 36 / 43 (84 %) |
+| `glm-5.3-flash` | 35 / 49 (71 %) |
+| `llama-4-maverick` | 33 / 49 (67 %) |
+| `gpt-oss-120b` | 30 / 49 (61 %) |
+| `granite-4.2-8b` | 21 / 48 (44 %) |
 
-**Caveats:** n = 49 is a numeric-only subset (MCQ and MSQ lack option text in the dataset;
-figure-dependent items are dropped), so each rate is roughly ±7 points.
+Results files: `calibration/anchor_calibration_results_<model>[_council].json` (`_mains` variants
+hold the JEE Mains runs). The design, level, fit and coherence cut-offs Jev uses are calibrated by
+`tools/calibrate_*.py` and stored in `knowledge/*calibration*.json`.
 
 ---
 
-### Knowledge graphs
+## Knowledge base
 
-Each subject has one graph with the same schema, built from its concept book by
-`tools/build_graph.py`, and traversed by the same code. The physical graph's edges are
-generated from the physical engine, so every edge is a computation the engine can do:
+Each subject has a concept book and a knowledge graph with the same schema, built by
+`tools/build_graph.py`:
 
-| Subject | Graph file | Nodes are | Size |
-|---------|-----------|-----------|------|
-| Organic | `knowledge/reaction_graph.json` | functional-group classes (alkene, alcohol, …) | 57 nodes / 199 edges |
-| Inorganic | `knowledge/reaction_graph_inorg.json` | chemical species (K₂Cr₂O₇, CaO, …) | 363 nodes / 415 edges |
-| Physical | `knowledge/reaction_graph_physical.json` | physical quantities (moles, rate constant, …) | 185 nodes / 238 edges |
-
-An edge is one concept-book transformation (reaction, or formula step for physical). A
-chain is a walk through the graph: each step starts at the node where the previous one
-ended, whatever chapter its edge belongs to, so a question can run e.g. Gaseous State →
-Stoichiometry. A question's `chapter` is the chapters its chain passes through, in order
-(also stored as the list `chapters`), and the solvers' closed-book sheet covers those
-chapters. `--chapter` restricts chains to one chapter instead (chains that start in it and
-continue elsewhere top up a chapter with few chains).
-
-Each step is backed by one concept-book entry. Where an edge has several, `chain_txs()` picks
-the entries so that, wherever possible, step N's product is literally step N+1's substrate.
-Organic and physical nodes are classes, so most steps still join only by class; the
-generator is told to apply each step to the actual product of the step before it.
-Inorganic edges take substrate and product from both sides of the reaction together, so
-the two always share an element (a reagent written first is not mistaken for the substrate).
-A soluble salt is also linked to the ion it releases (K₂Cr₂O₇ → Cr₂O₇²⁻), so a chain can
-continue with the ion's reactions. These 22 links are not concept-book entries; they are
-marked `"synthetic": true`, follow standard solubility rules (no AgCl → Cl⁻), and are
-added to the solvers' knowledge sheet when a chain uses one. A `--chapter` value must name a
-chapter on the graph's edges; a wrong value prints the valid ones.
+| Subject | Graph | Nodes are | Size |
+|---|---|---|---|
+| Physical | `knowledge/reaction_graph_physical.json` | physical quantities | 185 nodes / 238 edges |
+| Inorganic | `knowledge/reaction_graph_inorg.json` | chemical species | 354 nodes / 407 edges |
+| Organic | `knowledge/reaction_graph.json` | functional-group classes | 57 nodes / 198 edges |
 
 ```bash
-python tools/build_graph.py --subject inorganic   # rebuild after editing concept_book_inorg.json
 python tools/build_graph.py --subject physical
+python tools/build_graph.py --subject inorganic
+python tools/build_graph.py --subject organic --overwrite-organic   # replaces the hand-curated graph
 ```
 
-Rebuilding organic needs `--subject organic --overwrite-organic`, because it replaces the
-curated graph.
+**How the graphs are used.** An edge is one concept-book transformation (a reaction, or a formula
+step for physical). A chain is a walk through the graph: each step starts at the node where the
+previous one ended, whatever chapter its edge belongs to, so a question can run e.g. Gaseous State
+→ Stoichiometry. A question's `chapter` is the chapters its chain passes through, in order (also
+stored as the list `chapters`), and the solvers' closed-book sheet covers those chapters.
+`--chapter` restricts chains to one chapter instead; a wrong value prints the valid ones.
 
-The inorganic and physical rules live in `tools/graph_rules_inorganic.py` and
-`tools/graph_rules_physical.py`. Entries that are facts rather than steps (shapes,
-trends, classifications) stay out of the graph and are listed in
-`knowledge/graph_unmapped_{inorg,physical}.json`. The organic graph was curated by hand
-after it was built; `build_graph.py` no longer reproduces it exactly, so it refuses to
-rebuild organic without `--overwrite-organic`.
+- **Physical** edges come from the engine, so every edge is a computation it can do. A step that
+  keeps the same quantity (a dilution, Boyle's law) is a self-loop.
+- **Inorganic** edges take substrate and product from both sides of the reaction together, so the
+  two always share an element. A soluble salt is also linked to the ion it releases
+  (K₂Cr₂O₇ → Cr₂O₇²⁻), so a chain can continue with the ion's reactions. These 24 links are not
+  concept-book entries; they are marked `"synthetic": true` and follow standard solubility rules
+  (no AgCl → Cl⁻).
+- **Organic** nodes are functional-group classes. The graph was curated by hand after it was
+  built, so `build_graph.py` refuses to rebuild it without `--overwrite-organic`.
+
+Where an edge has several concept-book entries, `chain_txs()` (`core/graph_traversal.py`) picks
+them so that, wherever possible, step N's product is literally step N+1's substrate. The build
+rules live in `tools/graph_rules_inorganic.py` and `tools/graph_rules_physical.py`. Entries that
+are facts rather than steps (shapes, trends, classifications) stay out of the graph and are listed
+in `knowledge/graph_unmapped*.json`.
+
+| File | Role |
+|---|---|
+| `concept_book.json`, `concept_book_inorg.json`, `concept_book_physical.json` | per-subject concept books |
+| `reaction_graph*.json` | knowledge graphs |
+| `graph_unmapped*.json` | entries left out of each graph |
+| `inorg_blocked_edges.json`, `inorg_condition_variants.json` | inorganic graph audit decisions |
+| `reaction_orders.json` | ordering dimensions (acidity, nucleophilicity, …) |
+| `node_labels.json` | display names for organic graph nodes |
+| `*calibration*.json` | calibrated cut-offs for Jev's checks |
+| `molecule_constructor.json`, `qualitative_tests.json` | reference data, not read by the pipeline |
+
+### Data (`data/`)
+
+| Path | Contents |
+|---|---|
+| `jee_advanced/*.json` | JEE Advanced papers 2012-2025 (calibration, `step_by_step.py real`) |
+| `jee_mains/` | JEE Mains questions (Mains calibration set) |
+| `seeds/meta_tag_norm_stats_{inorganic,physical}.json` | z-score baselines for the meta tags saved at acceptance (organic uses `calibration/meta_tag_norm_stats.json`) |
+| `seeds/*.json` (others) | seed questions and JEE chemistry statistics; reference only |
+| `chapterwise/*.json` | per-chapter concept maps; reference only |
+| `raw_papers/` | official papers, kept locally, not in git |
 
 ---
 
 ## Repository layout
 
 ```
-run_groundup_final.py    ← generate one question (question first; --flow engine for the older loop)
-generate_questions.py    ← batch driver: N questions per subject, spending cap
-subject_config.py        ← per-subject paths/defaults (source of truth)
+run_groundup_final.py     generate one question
+generate_questions.py     batch driver: N questions per subject, spending cap
+subject_config.py         per-subject paths and settings (source of truth)
 core/
-  engine/                ← deterministic engines: base (steps, chains, trees, traps), forms, chem (formulas,
-                           equations, constants), physical/ (311 steps, topics, bridges)
-  pipeline/              ← qfirst (question first: runs the stages) + qf_draw, qf_design, qf_writer,
-                           qf_coder, qf_numbers, qf_checks, qf_text (one file per stage); refine (Jev);
-                           flow (judging; engine-first loop), stages, gate, adapters, forms_layer, queues
-  models.py              ← model roster, router (OpenRouter, airouter.in), call helper, spend tracking
-  answers.py             ← reading and comparing final answers; safe arithmetic
-  dedup.py               ← duplicate check on exact engine inputs
-  blackboard.py          ← per-question notebook
-  coverage.py            ← inverse-frequency diversity (edges, chapters, trap types)
-  meta_tags.py           ← 6-axis difficulty labels
-  graph_traversal.py     ← knowledge-graph walk + chain sampling (all subjects)
-  llm.py                 ← .env, JSON parsing, retries, atomic writes
-knowledge/               ← concept books, knowledge graphs, orders/tests
-data/                    ← JEE Advanced papers, seeds + norm stats, chapter maps, notes
-calibration/             ← anchor solve rates, council eval, meta-tag norm stats
-tools/                   ← step_by_step (one stage at a time), calibrate_* (cut-offs), check_models,
-                           extract_notes, build_graph (+ rules), evaluate, results, make_approach_pdf
-tests/                   ← engine tests (textbook answers) and offline pipeline runs
-results/                 ← final question sets with human-eval slots (+ rejected.json)
-outputs/                 ← run output: accepted questions, attempt logs, queues, coverage,
-                           pending, duplicate store, batch_run.log
-docs/
-  PIPELINE.md            ← where each stage lives (start here)
-  pipeline_overview.html ← architecture page
-  ChangeLog.md / Decisions.md / Flow.md
+  engine/                 base (steps, chains, traps), chem, forms, facts, sandbox (runs programs)
+    physical/             311 formula steps across 12 chapters
+    inorganic/            species, property tables
+    organic/              RDKit rules, scope, start-molecule pool, claim properties
+  pipeline/
+    qfirst.py + qf_*.py   physical question-first stages (draw, design, writer, coder, numbers, checks)
+    inorg_*.py            inorganic flow and question kinds
+    org_*.py              organic flow, start picker, step check
+    flow.py               judging (ladder, grading, hints) shared by all subjects
+    refine.py             Jev calls and refinement cases
+    trace_check.py        solver-trace checker
+    gate.py, queues.py    chemistry gate, review queues
+  models.py               model roster, routers, spend tracking
+  answers.py              reading and comparing answers
+  dedup.py, coverage.py, blackboard.py, graph_traversal.py, meta_tags.py, solution_check.py, llm.py
+knowledge/                concept books, graphs, calibrated cut-offs
+data/                     JEE papers, seeds, chapter maps
+calibration/              anchor solve rates, ladder studies, norm stats
+tools/                    step_by_step, results, evaluate, audits, calibrate_*, build_graph
+tests/                    offline tests (engine answers, pipeline runs, regressions)
+results/                  final question sets with human-review fields
+outputs/                  run output: accepted questions, attempt logs, queues, coverage, batch logs
+docs/                     design notes, change log, reviews
 ```
 
 All scripts resolve paths from their own location and read `.env` from the repo root.
 
-### Reference data (not read by the pipeline)
+---
 
-Kept as source material for building or extending the knowledge base:
+## Documentation
 
-| Path | Contents |
-|------|----------|
-| `data/chapterwise/*.json` | 25 per-chapter concept maps (concepts, estimated weightage) |
-| `data/seeds/arihant_seeds.json` | 42 Arihant questions with topic, answer, archetype |
-| `data/seeds/merged_SEED.json` | 120 seed questions with topic and answer (no archetype) |
-| `data/seeds/jic_chemistry_stats.json` | 474 JEE chemistry questions with paper/year/topic statistics |
-| `data/notes/` | chapter notes (OCR text) for `tools/extract_notes.py` |
-| `knowledge/molecule_constructor.json`, `knowledge/qualitative_tests.json` | organic node templates; qualitative test results |
-
-`data/seeds/meta_tag_norm_stats_{inorganic,physical}.json` are the per-subject z-score
-baselines the inorganic and physical paths load at acceptance. Without them those subjects
-save accepted questions with `meta_tags: null` and a `meta_tags_error`. Organic uses `calibration/meta_tag_norm_stats.json`.
-
-### `knowledge/` files
-
-| File | Role |
-|------|------|
-| `concept_book.json` | Organic: 657 reaction transforms + 605 fragile concepts + 502 exceptions + 470 distractors |
-| `concept_book_inorg.json` | Inorganic concept book (904 transforms + facts/exceptions) |
-| `concept_book_physical.json` | Physical concept book (348 transforms incl. formulas) |
-| `reaction_graph.json` | Organic reaction graph (57 nodes / 199 edges) |
-| `reaction_graph_inorg.json` | Inorganic species graph (363 nodes / 415 edges, 22 of them salt → ion links) |
-| `reaction_graph_physical.json` | Physical quantity graph (185 nodes / 238 edges), generated from the physical engine |
-| `graph_unmapped*.json` | Concept-book entries left out of each graph (facts, not steps) |
-| `reaction_orders.json` | 14 ordering dimensions (acidity, nucleophilicity, …) with JEE traps |
-| `node_labels.json` | display names and example compounds for organic graph nodes (`core/graph_traversal.py`) |
-| `molecule_constructor.json`, `qualitative_tests.json` | reference data (organic node templates; Tollens, Fehling's, iodoform, … test results); not read by the pipeline |
+| File | What it covers |
+|---|---|
+| `docs/PIPELINE.md` | every stage → function → file (start here) |
+| `docs/Flow.md` | how data moves through the system |
+| `docs/ChangeLog.md` | every change, with date and reason |
+| `docs/Decisions.md` | design decisions and why |
+| `docs/pipeline_overview.html` | architecture page |
+| `docs/advanced_formula_map.md` | JEE Advanced physical formulas → engine steps |
+| `docs/jee_advanced_question_types_2019_2025.md` | question kinds in real papers |
+| `docs/what_we_tried.md` | approaches tried and their results |
+| `docs/live_review_*.md`, `docs/pipeline_review_*.md` | hand reviews of live runs and stages |
 
 ---
 
 ## Operational notes
 
-```
-Python:     python / python3 (platform-independent)
-Env:        .env — OPENROUTER_KEY required (gitignored)
-Vision:     no OCR in the pipeline (tools/extract_notes.py takes text OCR'd elsewhere).
-            Figure/scheme-dependent questions are excluded, not guessed.
-IUPAC:      generated questions use IUPAC nomenclature throughout.
-```
+- **Python:** 3.12+; `python` or `python3`, any platform.
+- **Spend:** every run prints its spend; `--max-run-spend` caps one run, `--max-spend` caps a batch.
+- **Figures:** no OCR or images in the pipeline; questions that need a figure are not generated.
+- **Constants:** values such as R, F, N_A and atomic masses are always stated in the question, so a
+  convention can never make a right answer wrong.
+- **Nomenclature:** generated questions use IUPAC names.
