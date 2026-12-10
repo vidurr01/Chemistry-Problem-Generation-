@@ -294,9 +294,47 @@ the human score (see [Results](#results-and-human-review)).
 
 ## Results and human review
 
+### The 138-question set
+
+The question set behind our write-up is in `data/generated_questions_138/`: **138 questions**
+generated between 19 and 26 November 2026, pooled from two machines.
+
+| Subject | Questions | Recorded spend | Per question |
+|---|:---:|:---:|:---:|
+| Physical | 41 | $7.86 | $0.19 |
+| Organic | 39 | $3.86 | $0.10 |
+| Inorganic | 58 | $0.89 | $0.015 |
+| **Total** | **138** | **$12.61** | **$0.09** |
+
+Spend is everything recorded, including runs that produced nothing, divided by the questions kept.
+Failed calls and timeouts were not always recorded, so treat these as representative costs.
+
+**Pipeline labels** (the ladder step that first solved each question): `advanced` 91,
+`advanced_medium` 32, `hard_advanced` 8, `mains_hard` 7.
+
+**Review.** Each question was rated once by an AI reviewer (Claude), not by experts:
+10 were wrong and 18 were repeats (4 near-repeats, plus 14 copies of one question), which left
+110 rated questions: 64 Mains medium or easier, 24 Mains medium-hard and 22 Advanced (hard JEE Main
+counted as Advanced).
+
+How well the labels track the ratings (Spearman ρ, with p from 20,000 within-subject shuffles):
+
+| Subject | Rated | ρ | p | Pairs in the right order |
+|---|:---:|:---:|:---:|:---:|
+| All | 110 | 0.09 | 0.42 | 58 % |
+| Physical | 36 | 0.37 | 0.025 | 76 % |
+| Organic | 35 | 0.02 | 1.0 | 52 % |
+| Inorganic | 39 | 0.03 | 0.88 | 53 % |
+
+Outside physical, the label a question gets says little about how hard it is.
+
+### Working files
+
 Accepted questions are written to `outputs/generated_questions_<subject>.json` (raw run output,
 with a full attempt log in `*_attempts.jsonl`) and copied into the final sets in `results/` with
-empty human-review fields. Existing scores are never overwritten.
+empty human-review fields. Existing scores are never overwritten. The `results/` files are the
+working sets of the machine that last ran the pipeline, not the 138-question set: 78 of their 102
+questions are among the 138, and the rest come from runs outside 19-26 November.
 
 | File | Subject | Questions |
 |---|---|:---:|
@@ -363,6 +401,9 @@ so each rate is roughly ±7 points):
 | `llama-4-maverick` | 33 / 49 (67 %) |
 | `gpt-oss-120b` | 30 / 49 (61 %) |
 | `granite-4.2-8b` | 21 / 48 (44 %) |
+
+MiniMax M3's rate is over the 43 answers code could read. Counted over all 49 questions it is
+36 / 49 (73 %), the figure our write-up uses.
 
 Results files: `calibration/anchor_calibration_results_<model>[_council].json` (`_mains` variants
 hold the JEE Mains runs). The design, level, fit and coherence cut-offs Jev uses are calibrated by
