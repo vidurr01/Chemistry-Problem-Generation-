@@ -62,8 +62,10 @@ REAL JEE ADVANCED QUESTIONS — for WORDING AND STYLE ONLY:
 Write the way these are written: short, plain, impersonal sentences; the question line and the statements in the
 form real papers use ("Which of the following statement(s) is(are) correct?", "The correct option(s) is(are)",
 "The total number of ... is"); no story, no hints, no explanations in the question. Do NOT take anything else from
-them: not their compounds, reactions, data, statements or what they ask. Your chemistry comes only from the design
-and scheme above. Do not copy any of their sentences.
+them: not their compounds, reactions, data, statements or what they ask. Your chemistry comes only from what is
+given above. Do not copy any of their sentences.
+Every sentence must have exactly one reading: "the shape of <Y>", never "the shape around the S atom in <Y>"
+(which could also mean its electron pairs).
 """
 
 

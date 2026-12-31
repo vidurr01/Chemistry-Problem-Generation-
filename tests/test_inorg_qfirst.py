@@ -112,6 +112,7 @@ class EndToEnd(unittest.TestCase):
         self.cand, self.sid = _cand_with(lambda s, p: any(k.startswith("oxidation_state:") for k in p))
         self.prop = next(k for k in self.cand["_props"][self.sid] if k.startswith("oxidation_state:"))
         self.val = self.cand["_props"][self.sid][self.prop]
+        self.shares = {k: getattr(IQ, k) for k in ("SYSTEM_SHARE", "PRODUCTS_SHARE", "LIST_SHARE")}
         self.p = [mock.patch.object(entry, "get_subject_config", lambda s: self.cfg),
                   mock.patch.object(models, "key_is_set", lambda *a: True),
                   mock.patch.object(dedup, "STORE", __import__("pathlib").Path(self.tmp, "seen.json")),
@@ -150,6 +151,10 @@ class EndToEnd(unittest.TestCase):
                     for i, d in enumerate((0, 1, 2, -1))]
             return {"stem": "A sequence gives X. Which statements about X are correct?", "format": "msq",
                     "labels": {"X": self.sid}, "options": rows}
+        if role == "step_checker":
+            self.checked = getattr(self, "checked", 0) + 1
+            to = [S.to_formula_charge(e["to"]) for e in self.cand["_path"]]
+            return {"products": [{"n": i, "formula": f, "charge": c} for i, (f, c) in enumerate(to, 1)]}
         if role == "council":
             slug = model
             bottom = models.LADDER[0][1]
@@ -174,6 +179,37 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(r["subject"], "inorganic")
         self.assertEqual(len(r["options"]), 4)
         self.assertIn("(A) opt0", r["question"])
+
+    def test_by_default_every_question_is_written_by_the_models(self):
+        self.assertEqual((self.shares["SYSTEM_SHARE"], self.shares["PRODUCTS_SHARE"], self.shares["LIST_SHARE"]),
+                         (0, 0, 0))
+
+    def test_an_unconfirmed_product_stops_before_the_design(self):
+        roles = []
+
+        def fake(role, model, system, user, **kw):
+            roles.append(role)
+            return {"products": []} if role == "step_checker" else self.fake(role, model, system, user, **kw)
+        with mock.patch.object(models, "ask_json", fake), \
+                mock.patch.object(sys, "argv", ["run_groundup_final.py", "--subject", "inorganic", "--seed", "1"]):
+            self.entry.main()
+        self.assertEqual(set(roles), {"step_checker"})
+        from core.pipeline import inorg_system as SY
+        self.assertEqual(set(SY.load_memory()["unconfirmed_edges"]), set(self.cand["edges"]))
+
+    def test_writer_sees_real_questions_and_a_copy_is_sent_back(self):
+        seen = {}
+
+        def fake(role, model, system, user, **kw):
+            seen["prompt"] = user
+            return self.fake(role, model, system, user, **kw)
+        with mock.patch.object(models, "ask_json", fake):
+            q = IQ.write_question("Inorganic Chemistry", self.cand, {"format": "msq"})
+        self.assertIn("belongs among the hardest questions", seen["prompt"])
+        self.assertIn("WORDING AND STYLE ONLY", seen["prompt"])
+        self.assertEqual(IQ.evaluate(self.cand, q)[1], [])
+        _, probs = IQ.evaluate(self.cand, dict(q, stem=q["_style_examples"][0]))
+        self.assertTrue(any("copies the wording" in p for p in probs))
 
     def test_species_list_question_end_to_end(self):
         """A "how many species" draw: built and keyed by code, judged by the ladder, saved."""
@@ -225,6 +261,7 @@ class EndToEnd(unittest.TestCase):
         # systems only: an empty system draw falls back to hidden products since 2026-11-26 (I1); not tested here
         with mock.patch.object(IQ, "SYSTEM_SHARE", 1), mock.patch.object(SY, "draw", lambda *a, **k: next(draws)), \
                 mock.patch.object(IQ, "_list_question", lambda *a, **k: None), \
+                mock.patch.object(IQ, "draw", lambda *a, **k: None), \
                 mock.patch.object(SY, "build", lambda c, r, form=None, _b=SY.build: _b(c, random.Random(1), form)), \
                 mock.patch.object(models, "ask_json", fake), \
                 mock.patch.object(sys, "argv", ["run_groundup_final.py", "--subject", "inorganic", "--seed", "1"]):

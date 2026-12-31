@@ -167,7 +167,7 @@ python tools/step_by_step.py real                # a real JEE Advanced question 
 | `AIROUTER_KEY` | optional fallback router |
 | `LLM_ROUTER=airouter` | send calls to airouter.in instead of OpenRouter |
 | `PHYS_FIT=off` | skip Jev's formula-fit scoring in physical draws |
-| `INORG_ONLY=products\|system\|list` | make only that inorganic question kind |
+| `INORG_ONLY=products\|system\|list` | make only that inorganic question kind, worded by code (off by default) |
 
 ---
 

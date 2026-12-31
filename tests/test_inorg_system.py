@@ -2,6 +2,7 @@
 
 import os
 import random
+import re
 
 import sys
 import unittest
@@ -278,7 +279,7 @@ class LetterCheck(unittest.TestCase):
         self.assertEqual(SY._text("<X>", "geometry", "shape", "bent", "O"), "<X> has a bent shape")
         # A/B 2026-11-25: "the geometry around S in H2SO3 is tetrahedral" read as the electron-pair arrangement
         self.assertEqual(SY._text("<R>", "geometry", "central_shape", "trigonal pyramidal", "S"),
-                         "<R> has a trigonal pyramidal shape around S")
+                         "The molecular shape of <R> is trigonal pyramidal")
         self.assertEqual(SY._text("<M>", "geometry", "complex_geometry", "octahedral", "Co"),
                          "The geometry around Co in <M> is octahedral")      # a metal: no lone pair, no ambiguity
 
@@ -293,7 +294,7 @@ class LetterCheck(unittest.TestCase):
             for tr in made[1].trace:
                 if tr["outputs"].get("trap"):
                     seen = True
-                    self.assertIn("tetrahedral shape around S", tr["inputs"]["statement"])
+                    self.assertIn("The molecular shape of <R> is tetrahedral", tr["inputs"]["statement"])
                     self.assertFalse(tr["outputs"]["statement true"])
         self.assertTrue(seen)
 
@@ -321,6 +322,28 @@ class LetterCheck(unittest.TestCase):
         self.assertEqual(kept, 1)
         for i in changed:
             self.assertTrue(res.options[i].startswith("In other words, "))
+
+    def test_prompts_show_real_questions_and_a_copy_is_refused(self):
+        from core.pipeline import style_examples as SE
+        real = "Fusion of the ore with excess of sodium carbonate in presence of air gives a yellow solution on leaching"
+        seen = []
+
+        def fake(role, model, system, user, **k):
+            seen.append(user)
+            if '"stem"' in user:
+                return {"stem": real + " " + " ".join(SY.tag(L) for L in self.c["_system"]["labels"].values())}
+            return {"options": [f"{real}: {s}" for s in re.findall(r"(?m)^\d+\. (.*)$", user.split("Options:")[1])]}
+        c, (_stem, res, _form, _prose) = next((c, q) for c, q in _questions(30, seed=4) if q[2] == "msq")
+        before = list(res.options)
+        with mock.patch.object(SE, "stems", lambda *a, **k: [real]), mock.patch.object(models, "ask_json", fake), \
+                mock.patch.object(SY, "named_or_coloured", lambda *a: []):
+            self.assertIsNone(SY.polish_stem(self.c))
+            self.assertEqual(SY.reword_some(c, res, random.Random(2)), 0)
+        self.assertEqual(res.options, before)
+        self.assertEqual(len(seen), 2)
+        for p in seen:
+            self.assertIn("WORDING AND STYLE ONLY", p)
+            self.assertIn(real, p)
 
     def test_checker_may_answer_with_brackets(self):
         sp = [{"letter": f"<{L}>", "formula": s, "charge": 0} for s, L in self.c["_system"]["labels"].items()]

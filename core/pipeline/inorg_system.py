@@ -26,6 +26,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import random
 import re
 
 from core import models
@@ -35,6 +36,7 @@ from core.engine.inorganic import properties as P
 from core.engine.inorganic import species as S
 from core.pipeline import inorg_list as IL
 from core.pipeline import inorg_products as IP
+from core.pipeline import style_examples
 
 LETTER_SETS = ("PQRS", "WXYZ", "GRTZ", "XYZQ", "LMNO")        # never A-D: those are the options
 OPTION = "ABCD"
@@ -181,11 +183,10 @@ def _text(letter, fam, key, value, el) -> str:
         if key == "shape":                          # "is T-shaped", "has an octahedral shape" (not "a octahedral")
             return (f"{letter} is {v}" if str(v).endswith("shaped")
                     else f"{letter} has {'an' if str(v)[0] in 'aeiou' else 'a'} {v} shape")
-        if key == "central_shape":                  # SHAPE, not "geometry": the A/B of 2026-11-25 found "the
-            # geometry around S in H2SO3 is tetrahedral" read as the electron-pair arrangement, which IS
-            # tetrahedral, so a "false" statement was arguably true
-            return (f"{letter} is {v} around {el}" if str(v).endswith("shaped")
-                    else f"{letter} has {'an' if str(v)[0] in 'aeiou' else 'a'} {v} shape around {el}")
+        if key == "central_shape":                  # the MOLECULE's shape: "the geometry around S in H2SO3 is
+            # tetrahedral" (A/B of 2026-11-25) and "the shape around the S atom" (GEN_20261125T035248, 4 of 7
+            # models) were both read as the electron-pair arrangement, which IS tetrahedral
+            return f"The molecular shape of {letter} is {v}"
         return f"The geometry around {el} in {letter} is {v}"   # complexes: the metal has no lone pair
     if fam == "hybrid":
         if key == "anion_hybridisation":
@@ -579,6 +580,8 @@ def polish_stem(cand) -> str | None:
     drops a letter, or writes a letter without its angle brackets (<W>, never a bare W)."""
     D = cand["_system"]
     tags = [tag(L) for L in D["labels"].values()]
+    # real JEE Advanced stems, for wording only, as organic has (the author, 2026-12-31); copied() refuses a copy
+    examples = style_examples.stems("inorganic", "msq", random.Random())
     prompt = f"""Rewrite these inorganic reactions as the opening of a JEE Advanced question, in the style of real
 papers, e.g. "Fusion of MnO₂ with KOH in the presence of O₂ produces a salt <W>. Alkaline solution of <W> upon
 electrolytic oxidation yields another salt <X>." or "Consider the following reactions (unbalanced): ...".
@@ -591,6 +594,7 @@ substance as its formula, never its name (KOH, not potassium hydroxide); never n
 describe the colour/state of any lettered species beyond "a salt", "a gas", "a compound";
 add no facts; plain text with Unicode subscripts, no LaTeX; one to three sentences or a short scheme; do not ask the
 question (it follows).
+{style_examples.block(examples)}
 Return JSON: {{"stem": "..."}}"""
     try:
         out = models.ask_json("generator", models.GENERATOR, "You write chemistry exam questions. Output JSON only.",
@@ -600,6 +604,8 @@ Return JSON: {{"stem": "..."}}"""
     text = str(out.get("stem") or "").strip()
     if not text or leaks(cand, text) or any(t not in text for t in tags) or bare_letters(cand, text):
         return None
+    if style_examples.copied(text, examples):
+        return None                                 # it repeats a real question's sentence: the scheme is used
     if _EXPLAINS.search(text):
         return None                                 # it added a mechanism or a reason: the scheme is used
     if named_or_coloured(cand, text):
@@ -800,12 +806,14 @@ def reword_some(cand, res, rng) -> int:
         return 0
     pick = sorted(rng.sample(range(4), rng.randint(1, REWORD_MAX)))
     listing = "\n".join(f"{j + 1}. {opts[i]}" for j, i in enumerate(pick))
+    examples = style_examples.stems("inorganic", "msq", random.Random())
     prompt = f"""Rewrite each option below so it reads like a well-written JEE Advanced paper; do NOT copy the given
 sentence. Examples of the kind of change wanted (not of content):
   "<X> has a trigonal pyramidal shape"  ->  "The shape of <X> is trigonal pyramidal"
   "S in <G> is sp² hybridised"          ->  "The S atom in <G> uses sp² hybrid orbitals"
 Rules: the meaning must stay exactly the same; keep every <letter> tag, every number as digits, every element
 symbol and every chemical term as written; add no negation, no facts, no hints; plain text, no LaTeX.
+{style_examples.block(examples)}
 Reactions:
 {scheme(cand)}
 Options:
@@ -821,7 +829,7 @@ Return JSON: {{"options": [{', '.join(['"..."'] * len(pick))}]}}"""
     for j, i in enumerate(pick):
         w = new[j] if j < len(new) else ""
         if w and not faithful(opts[i], w) and _norm(w).strip(" .") != _norm(opts[i]).strip(" .") \
-                and not bare_letters(cand, w):
+                and not bare_letters(cand, w) and not style_examples.copied(w, examples):
             for tr in res.trace:
                 if tr["inputs"].get("statement") == opts[i]:
                     tr["inputs"]["code wording"] = opts[i]

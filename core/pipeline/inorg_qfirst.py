@@ -9,6 +9,7 @@ inorg_qfirst.py — the question-first flow for INORGANIC chemistry (same patter
     write      the writer (models.GENERATOR) writes the stem and every option as a CHECKABLE CLAIM
                (species, property, value); no option is judged by a model
     evaluate   code decides every claim with the property functions, so the key is code's ("the coder")
+    check      GPT-6 Luna, blind, names every product (before the design); Jev's level check before the ladder
     judge      flow.judge: the same ladder, grading by code, hold rule; accepted -> saved like physical
 
 What differs from physical is only the draw (a reaction chain, not formulas) and the answer key (properties of
@@ -36,8 +37,10 @@ CLAIM_RETRIES = 1        # a draft whose claims code cannot read is sent back on
 # hidden products 18/33 (55 %), species list 14/56 (25 %), reaction system 11/56 (20 %); hidden products also gave
 # every inorganic question graded Advanced by hand (24 Nov; hp_3, hp_6). Before: system 0.7, products 0.0 (retired
 # 25 Nov as "not a real JEE format"; real papers do ask hidden products then a property, B2), list 0.3.
-SYSTEM_SHARE = 0.3       # "one reaction system, products as letters" (inorg_system.py); its pool is nearly used up
-PRODUCTS_SHARE = 0.7     # "hidden products" counts (inorg_products.py)
+# All 0 since 2026-12-31 (the author): questions are designed and written by API models, as for organic and physical, and
+# code only decides the claims. The three kinds worded by code are made only with INORG_ONLY.
+SYSTEM_SHARE = 0.0       # "one reaction system, products as letters" (inorg_system.py); its pool is nearly used up
+PRODUCTS_SHARE = 0.0     # "hidden products" counts (inorg_products.py)
 # "how many species in this list" (inorg_list.py): 0 since 2026-11-26 (was 0.2, before that 0.3): recall only,
 # Granite solved 8 of 8 in live review rounds 1-3. INORG_ONLY=list still makes one.
 LIST_SHARE = 0.0
@@ -99,9 +102,21 @@ def _ask(adapter, sid):
     return adapter._ask[sid]
 
 
-def draw(adapter, rng, tried=()):
+def _elements(sid) -> str:
+    """"Cu and N" for Cu(NO3)2 (H and O only when there is nothing else); "" for a product that is no formula
+    ("cement"), which no check can compare."""
+    from core.engine.chem import parse_formula
+    try:
+        els = list(parse_formula(S.to_formula_charge(sid)[0].split("·")[0])[0])
+    except EngineError:
+        return ""
+    return " and ".join([x for x in els if x not in ("H", "O")] or els)
+
+
+def draw(adapter, rng, tried=(), bad=()):
     """A connected walk of CHAIN_MIN..CHAIN_MAX reactions whose products include a species with a computable
-    property. A candidate dict, or None after many tries."""
+    property. bad: edge ids the blind check did not confirm. A candidate dict, or None after many tries."""
+    from core.pipeline.inorg_products import _reaction
     g = _graph(adapter)
     starts = [s for s in g["out"] if g["out"][s]]
     for _ in range(400):
@@ -109,7 +124,8 @@ def draw(adapter, rng, tried=()):
         path, nodes = [], [node]
         k = rng.randint(CHAIN_MIN, CHAIN_MAX)
         while len(path) < k:
-            nxt = [e for e in g["out"].get(nodes[-1], []) if e["to"] not in nodes]
+            nxt = [e for e in g["out"].get(nodes[-1], []) if e["to"] not in nodes and e["id"] not in bad
+                   and _reaction(e) and _elements(e["to"])]   # _reaction None: its text names the product
             if not nxt:
                 break
             e = rng.choice(nxt)
@@ -151,6 +167,29 @@ def props_text(cand) -> str:
             items.append(f"{k} ({name}) = {v}")
         lines.append(f"- {sid}: " + "; ".join(items))
     return "\n".join(lines)
+
+
+def check_products(cand) -> list:
+    """Every step whose product GPT-6 Luna, told only the start and the conditions, names differently from the graph:
+    [{"edge", "graph", "checker"}]. [] = all agree. A failed call holds every step (never a pass)."""
+    from core.pipeline import inorg_products as IP
+    listing = "\n".join(f"{i}. {IP._reaction(e)}  ->  the product containing {_elements(e['to'])}"
+                        for i, e in enumerate(cand["_path"], 1))
+    prompt = f"""Inorganic reactions (JEE Advanced / NCERT, standard textbook outcome). For each, name the product that
+contains the named element(s) (the main one if the reaction gives several). Write its formula as the species actually formed
+(a salt as the neutral salt, an ion in solution as the ion with its charge).
+{listing}
+Return JSON: {{"products": [{{"n": 1, "formula": "e.g. K2MnO4 or MnO4", "charge": 0}}, ...]}}"""
+    try:
+        out = models.ask_json("step_checker", IP.CHECKER, "You are an expert inorganic chemist. Output JSON only.",
+                              prompt, temperature=0.0, max_tokens=6000)
+        got = {int(p.get("n")): p for p in out.get("products") or [] if isinstance(p, dict)}
+    except Exception as e:                         # noqa: BLE001  a failed call is a result, never a pass
+        return [{"edge": s["id"], "graph": s["to"], "checker": f"error: {str(e)[:100]}"} for s in cand["_path"]]
+    return [{"edge": s["id"], "graph": s["to"],
+             "checker": json.dumps({k: (got.get(i) or {}).get(k) for k in ("formula", "charge")})}
+            for i, s in enumerate(cand["_path"], 1)
+            if not IP.same_species(s["to"], (got.get(i) or {}).get("formula"), (got.get(i) or {}).get("charge"))]
 
 
 # ── design ───────────────────────────────────────────────────────────────────
@@ -222,7 +261,12 @@ def write_question(subject_name: str, cand, design, feedback: str | None = None)
         "count": '4 to 8 "items"',
     }[fmt]
     redo = f"\nYour previous draft was rejected: {feedback}\nFix exactly that.\n" if feedback else ""
-    prompt = f"""Write ONE JEE Advanced {subject_name} question from this design. Plain text, Unicode subscripts, no LaTeX.
+    # real JEE Advanced questions of this format, for wording only, as organic (style_examples.copied rejects a copy)
+    from core.pipeline import style_examples
+    examples = style_examples.stems("inorganic", fmt, random.Random())
+    prompt = f"""Write ONE JEE Advanced {subject_name} question from this design, one that belongs among the hardest questions
+of a real paper, worded exactly as a real JEE Advanced paper words its questions. Plain text, Unicode subscripts, no
+LaTeX.
 
 DESIGN:
 {json.dumps({k: design.get(k) for k in ("system", "hidden", "hidden_link", "route", "student_must_notice", "trap", "given", "asked", "format")}, ensure_ascii=False, indent=1)}
@@ -241,7 +285,7 @@ Rules:
 - For "identify", each option has "text" and "species" (a species id: the right one and three plausible wrong ones;
   property and value are omitted) and "asked_label" names the hidden label asked about.
 - Do not write the option letters or the answer; code adds them.
-
+{style_examples.block(examples)}
 Return JSON: {{"stem": "the question without its options", "format": "{fmt}", "labels": {{"X": "<species id>"}},
   "asked_label": "X (identify only)", "options": [{{"text": "...", "species": "...", "property": "...", "value": "..."}}],
   "items": [{{"text": "...", "species": "...", "property": "...", "value": "..."}}]}}"""
@@ -250,6 +294,7 @@ Return JSON: {{"stem": "the question without its options", "format": "{fmt}", "l
     if not out.get("stem"):
         raise ValueError("the writer returned no stem")
     out["format"] = fmt
+    out["_style_examples"] = examples
     return out
 
 
@@ -273,6 +318,11 @@ def evaluate(cand, q) -> tuple:
                 problems.append(f"the stem names the hidden species {lab} ({name}); call it {lab} only")
     rows = q.get("items") if fmt == "count" else q.get("options")
     rows = [r for r in (rows or []) if isinstance(r, dict)]
+    from core.pipeline import style_examples
+    hit = style_examples.copied(" ".join([stem] + [str(r.get("text", "")) for r in rows]), q.get("_style_examples"))
+    if hit:
+        problems.append(f"the draft copies the wording of a real JEE question (\"{hit}\"): use the real questions "
+                        f"for style only and write your own sentences")
     need = (4, 8) if fmt == "count" else (4, 4)
     if not need[0] <= len(rows) <= need[1]:
         problems.append(f"format {fmt} needs {need[0]}" + (f" to {need[1]}" if need[1] != need[0] else "")
@@ -362,7 +412,7 @@ def full_stem(q, result) -> str:
 
 def run(adapter, coverage, bb, log, chapter=None, rng=None) -> dict:
     """Like qfirst.run, for inorganic. {"status": "accepted", "payload"} or {"status": "none"}; raises Parked."""
-    from core.pipeline import flow
+    from core.pipeline import inorg_system as SY, qf_checks
     from core.pipeline.qf_design import design_problems
     from core.pipeline.qfirst import over_budget
     rng = rng or random.Random()
@@ -378,7 +428,7 @@ def run(adapter, coverage, bb, log, chapter=None, rng=None) -> dict:
                 return made
             continue
         r = 0.0 if only == "system" else rng.random()
-        if r < SYSTEM_SHARE and not getattr(adapter, "_systems_empty", False):
+        if (only == "system" or r < SYSTEM_SHARE) and not getattr(adapter, "_systems_empty", False):
             made = _system_question(adapter, rng, bb, log, n_draw)
             if made is not None:
                 return made
@@ -401,12 +451,25 @@ def run(adapter, coverage, bb, log, chapter=None, rng=None) -> dict:
             if made is not None:
                 return made
             continue
-        cand = draw(adapter, rng, tried=bb.tried_edges())
+        accepted = [tuple(e.get("graph_edges") or ()) for e in _accepted_engines(adapter)]
+        refused = _with_twins(_graph(adapter), SY.load_memory()["unconfirmed_edges"])
+        cand = draw(adapter, rng, tried=[*bb.tried_edges(), *accepted], bad=refused)
         if cand is None:
             print("  no reaction chains left")
             break
         print(f"\n╔═══ DRAW {n_draw}: {cand['description']} ({', '.join(cand['chapters'])}) ═══╗")
         bb.start_chain(cand)
+        bad = check_products(cand)                 # before the design, the dearest call
+        bb.note("product_check", disagree=bad)
+        if bad:
+            for b in bad:                          # kept for later runs (not a failed call: that says nothing)
+                if not b["checker"].startswith("error:"):
+                    SY._remember("unconfirmed_edges", b["edge"], {"graph": b["graph"], "checker": b["checker"],
+                                                                  "from": "chain"})
+            log({"event": "product_disagreement", "chain": cand["edges"], "reactions": bad})
+            print(f"  ✗ product check (GPT-6 Luna, blind) differs on {len(bad)} step(s): "
+                  + "; ".join(f"{b['graph']} vs {b['checker']}" for b in bad)[:240] + "; next draw")
+            continue
         try:
             design = design_question(name, cand)
         except ValueError as e:
@@ -458,7 +521,16 @@ def run(adapter, coverage, bb, log, chapter=None, rng=None) -> dict:
         if dedup.duplicate_of(sig):
             print("  [dedup] same as an accepted question; next draw")
             continue
-        decision = flow.judge(adapter, cand, None, values, result, stem, bb, log)
+        floor = qf_checks._level_floor(adapter.subject)
+        lvl = qf_checks.jev_level(stem) if floor is not None else None
+        if lvl is not None:
+            print(f"    [level] Jev: {lvl:.2f}; floor {floor:.2f}")
+            bb.note("level", score=lvl, floor=floor)
+            if lvl < floor:
+                log({"event": "too_easy", "chain": cand["edges"], "reason": f"level {lvl:.2f} < {floor:.2f}"})
+                print("  ✗ below JEE Advanced level (before the ladder is paid for); next draw")
+                continue
+        decision = _judge_medium_hard(adapter, cand, values, result, stem, bb, log)
         log({"event": decision["decision"], "chain": cand["edges"], "round": bb.current["rounds"], "stem": stem,
              "answer": result.answer, "reason": decision.get("reason")})
         if decision["decision"] == "accept":

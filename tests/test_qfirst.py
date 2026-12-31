@@ -1275,6 +1275,20 @@ class Coherence(unittest.TestCase):
             qfirst.write_question("Physical Chemistry", "Formula 1: …", "", [], "inverse", [], [])
         self.assertIn("NEVER INVENT A RELATION", seen["prompt"])
 
+    def test_writer_with_a_design_sees_real_questions_for_wording(self):
+        seen = {}
+
+        def fake(role, model, system, user, **kw):
+            seen["prompt"] = user
+            return {"stem": STEM, "asks": "x", "unit": ""}
+        real = {"id": "2024P1_Q9", "text": "The value of the equilibrium constant at 300 K is ____."}
+        with mock.patch.object(models, "ask_json", fake):
+            qfirst.write_question("Physical Chemistry", "Formula 1: …", "", [], "inverse", [real], [],
+                                  design={"system": "a gas"})
+        for text in ("belongs among the hardest questions of a real paper", "worded exactly as a\nreal JEE Advanced",
+                     "WORDING AND STYLE ONLY", real["text"]):
+            self.assertIn(text, seen["prompt"])
+
 
 class OwnQuestions(unittest.TestCase):
     """New questions are checked against our own accepted ones, and the writer is told which
@@ -1302,6 +1316,16 @@ class OwnQuestions(unittest.TestCase):
         self.assertEqual(len(used), 1)
         self.assertTrue(used[0].startswith("Two 2.00 mol samples of argon"))
         self.assertEqual(qfirst.accepted_questions({"output_file": os.path.join(self.tmp, "none.json")}), [])
+
+    def test_rejected_questions_do_not_use_up_formulas(self):
+        rejected_id = "GEN_20260906T093311"                                   # listed in results/rejected.json
+        recs = [{"question_id": "GEN_A", "engine": {"txs": [1, 2]}},
+                {"question_id": "GEN_B", "engine": {"txs": [1]}},
+                {"question_id": rejected_id, "engine": {"txs": [2]}}]
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump(recs, f)
+        cfg = dict(entry.get_subject_config("physical"), output_file=self.path)
+        self.assertEqual(adapters.PhysicalAdapter(cfg, random.Random(1)).overused_formulas(), {1})
 
     def test_a_repeat_of_our_own_question_is_rejected(self):
         acc = qfirst.accepted_questions({"output_file": self.path})

@@ -2,6 +2,38 @@
 
 This file records every repository change. Newest entries go at the top. Each entry lists which files changed, what changed, why when useful, and any behaviour or configuration impact.
 
+## 2026-12-31
+
+### Inorganic questions are designed and written by API models (the author)
+- `core/pipeline/inorg_qfirst.py`: `SYSTEM_SHARE` 0.3 -> 0, `PRODUCTS_SHARE` 0.7 -> 0. Every draw now uses the reaction-chain
+  path: designer (Gemini 3.1 Pro) -> writer (Gemini 3.7 Flash) -> code decides every claim, as for organic. The kinds
+  worded by code (hidden products, reaction system, species list) are made only with `INORG_ONLY`.
+- Added to that path what the other kinds had: a blind product check by GPT-6 Luna before the design
+  (`check_products`; refused steps are remembered), Jev's level check, Granite's repeated tries
+  (`_judge_medium_hard`), no repeat of an accepted chain, no step whose text names its product.
+- The writer sees 3 real JEE questions for wording only; a copied sentence is sent back.
+- Expect a higher cost per question than the old $0.015 (a designer call per draw). No live run yet.
+
+### Physical and inorganic writers see real JEE questions, for wording only (the author)
+- `core/pipeline/qf_writer.py`: the design path (the normal one) now asks for real JEE Advanced wording and shows the 2
+  real questions it was already given (they were used only without a design). "Belongs among the hardest questions of
+  a real paper" stays. Copies are caught by the existing check (`too_close_to_past`).
+- `core/pipeline/inorg_system.py`: `polish_stem` and `reword_some` show 3 real inorganic questions; a rewrite that
+  repeats 10 words of one is refused (`style_examples.copied`) and code's wording stays. Hidden-products questions
+  (70 % of draws) are worded by code, with no writer prompt, so this does not reach them.
+- `core/pipeline/style_examples.py` `block` (organic too): every sentence must have exactly one reading.
+- `inorg_system._text`, central_shape: "<Y> has a tetrahedral shape around S" -> "The molecular shape of <Y> is
+  tetrahedral" (GEN_20261125T035248: 4 of 7 models read it as the electron-pair arrangement).
+- Tests in `tests/test_qfirst.py`, `tests/test_inorg_system.py`. No live run yet.
+
+### Physical: rejected questions no longer use up formulas
+- `core/pipeline/adapters.py` `overused_formulas` skips ids listed in `results/rejected.json`, as `accepted_questions`
+  already did. Test in `tests/test_qfirst.py`.
+- `tools/results.py reject` on the three physical questions found wrong on 2026-11-25 (022806, 031247, 041311):
+  removed from `results/generated_questions_physical_final.json` (30 → 27); `outputs/` keeps the records. Formulas 3,
+  136 and 210 are drawable again (298 → 301).
+- `CLAUDE.md` added: coding guidelines from forrestchang/andrej-karpathy-skills, unchanged.
+
 ## 2026-11-26
 
 ### Parked organic questions held, not crashed

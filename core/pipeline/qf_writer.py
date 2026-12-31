@@ -12,6 +12,7 @@ import math
 import re
 
 from core import models
+from core.pipeline import style_examples
 from core.pipeline.qf_text import PLACEHOLDER, _fmt_number, _free_number, _sig_digits
 from core.pipeline.qf_draw import TWISTS
 
@@ -93,7 +94,8 @@ numbers messier:
     if design:
         task = f"""You set papers for JEE Advanced {subject_name}. Write ONE new numerical question that
 belongs among the hardest questions of a real paper, by WRITING UP the design below: it was planned by
-a senior setter; your job is to turn it into the exact question text, faithfully.
+a senior setter; your job is to turn it into the exact question text, faithfully, worded exactly as a
+real JEE Advanced paper words its questions.
 
 THE DESIGN:
 """ + "\n".join(f"- {k.replace('_', ' ')}: {design[k]}" for k in
@@ -120,7 +122,7 @@ Constants the formulas use; the question must state each of them in its closing 
 {const_lines}
 
 HOW THE FORMULAS MUST BE USED (the twist): {TWISTS[twist]}
-{used_block}
+{style_examples.block([e["text"][:700] for e in examples])}{used_block}
 """
     else:
         task = f"""You set papers for JEE Advanced {subject_name}. Write ONE new numerical question that

@@ -368,14 +368,23 @@ class PhysicalAdapter:
             import ast
             import collections
             import json
+            import os
             c = collections.Counter()
             try:
                 with open(self.config.get("output_file", ""), encoding="utf-8") as f:
                     recs = json.load(f)
             except (OSError, ValueError, TypeError):
                 recs = []
+            try:                                   # tools/results.py reject lists ids here; outputs/ keeps the record
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                       "results", "rejected.json"), encoding="utf-8") as f:
+                    rejected = set(json.load(f))
+            except (OSError, ValueError, TypeError):
+                rejected = set()
             for r in recs if isinstance(recs, list) else []:
-                t = (r.get("engine") or {}).get("txs") if isinstance(r, dict) and not r.get("rejected") else None
+                if not isinstance(r, dict) or r.get("rejected") or r.get("question_id") in rejected:
+                    continue
+                t = (r.get("engine") or {}).get("txs")
                 if isinstance(t, str):
                     try:
                         t = ast.literal_eval(t)
