@@ -34,7 +34,6 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
-from openai import OpenAI
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -47,13 +46,8 @@ _ROOT = os.path.dirname(_HERE)
 _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
-from core.llm import call_json, load_env, parse_json, write_json_atomic  # noqa: E402
-
-load_env()   # repo-root .env → os.environ
-
-OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
-if not OPENROUTER_KEY:
-    print("ERROR: OPENROUTER_KEY not in .env"); sys.exit(1)
+from core import models                                         # noqa: E402  (reads .env; OpenRouter, else airouter)
+from core.llm import write_json_atomic                          # noqa: E402
 
 # The generation council, imported so the two can never drift apart.
 from core.models import COUNCIL  # noqa: E402
@@ -62,9 +56,6 @@ ADV_DIR   = os.path.join(_ROOT, "data", "jee_advanced")
 # JEE Mains data is not bundled with the repo; pass its path with --mains-file.
 MAINS_FILE = os.environ.get("JEE_MAINS_FILE", "")
 
-
-def client():
-    return OpenAI(api_key=OPENROUTER_KEY, base_url="https://openrouter.ai/api/v1")
 
 # ── numeric grading (deterministic, same as anchor) ──────────────────────────
 _NUM = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
@@ -136,12 +127,8 @@ Question:
 
 Return JSON:
 {{"reasoning": "your working", "final_answer": <the final numeric value only, as a number>}}"""
-    return call_json(lambda: client().chat.completions.create(
-        model=slug,
-        messages=[{"role": "system", "content": "You are an expert chemist. Output JSON only."},
-                  {"role": "user", "content": prompt}],
-        response_format={"type": "json_object"}, temperature=0.0, max_tokens=2500,
-    ), parse_json, retries=6, base_wait=8, label="OpenRouter")
+    return models.ask_json("council_eval", slug, "You are an expert chemist. Output JSON only.", prompt, temperature=0.0,
+                           max_tokens=2500)
 
 # ── run ───────────────────────────────────────────────────────────────────────
 def summarize(records, n_models):
@@ -165,6 +152,8 @@ def main():
     ap.add_argument("--mains-file", default=MAINS_FILE,
                     help="path to the JEE Mains chemistry JSON (or set JEE_MAINS_FILE)")
     args = ap.parse_args()
+    if not models.key_is_set():
+        sys.exit("ERROR: no OPENROUTER_KEY or AIROUTER_KEY in .env")
 
     if args.set == "advanced":
         years = [int(y) for y in args.adv_years.split(",") if y.strip()]

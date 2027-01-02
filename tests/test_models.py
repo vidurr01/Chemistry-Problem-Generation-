@@ -121,6 +121,86 @@ class ToolCalls(unittest.TestCase):
         self.assertEqual(out["answer"], "2.24")
         self.assertEqual(served, ["openrouter", "airouter"])
 
+    def _both(self, first_error, model="openai/gpt-6-luna"):
+        """The routers that served one plain call, OpenRouter failing with first_error each time."""
+        served = []
+
+        def fake_call_json(create, parse, **k):
+            served.append(models.router(model))
+            if served[-1] == "openrouter":
+                raise first_error
+            return {"ok": True}
+        self.addCleanup(models._OPENROUTER_OUT.clear)
+        self.addCleanup(models._NOT_ON_OPENROUTER.clear)
+        with mock.patch.dict(os.environ, {"OPENROUTER_KEY": "or-test", "AIROUTER_KEY": "ar-test", "LLM_ROUTER": ""}), \
+                mock.patch.object(models, "call_json", fake_call_json):
+            try:
+                models.ask_json("t", model, "s", "u")
+            except Exception as e:                       # noqa: BLE001
+                return served, e
+        return served, None
+
+    def test_airouter_takes_over_whenever_openrouter_does_not_work(self):
+        """The author, 2027-01-01: OpenRouter is the main router, airouter the backup when it does not work (an expired key
+        used to stop the run; only 402 switched)."""
+        for status in (401, 402, 403, 503):
+            models._OPENROUTER_OUT.clear()
+            models._NOT_ON_OPENROUTER.clear()
+            e = type("Err", (Exception,), {"status_code": status})(f"Error code: {status}")
+            self.assertEqual(self._both(e), (["openrouter", "airouter"], None), status)
+            # a bad key or no credit ends OpenRouter for the run; any other failure only for that model
+            self.assertEqual(models._OPENROUTER_OUT.is_set(), status in (401, 402), status)
+
+    def test_our_own_mistakes_and_bad_replies_do_not_switch(self):
+        bad = type("Err", (Exception,), {"status_code": 400})("Error code: 400 - bad request")
+        for e in (bad, ValueError("unreadable reply: timeout")):
+            self.assertEqual(self._both(e), (["openrouter"], e))
+
+    def test_a_model_airouter_lacks_stays_on_openrouter(self):
+        e = type("Err", (Exception,), {"status_code": 401})("Error code: 401")
+        self.assertEqual(self._both(e, "ibm-granite/granite-4.2-8b"), (["openrouter"], e))
+
+
+class OutputCap(unittest.TestCase):
+    def _sent(self, model, tools=None):
+        """What one call sends for its length limit: (has a cap, its own timeout)."""
+        sent = []
+
+        def create(**kw):
+            sent.append(("max_tokens" in kw, kw.get("timeout")))
+            return _reply('{"answer": "2"}')
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with mock.patch.object(models, "_client", lambda where=None: client), \
+                mock.patch.object(models.SPEND, "add", lambda *a: None):
+            models.ask_json("coder", model, "s", "u", max_tokens=8000, tools=tools)
+        return sent
+
+    def test_cheap_models_have_no_cap_and_dear_ones_keep_it(self):
+        """A cap only cuts a cheap model off in the middle of its thinking (the author, 2027-01-01)."""
+        for model in (*(slug for _n, slug in models.LADDER), *models.QUESTION_REVIEWERS, models.TRACE_CHECKER,
+                      models.EXTRACTOR):
+            for tools in (None, models.CALC_TOOL):
+                self.assertEqual(self._sent(model, tools), [(False, models.UNCAPPED_TIMEOUT)], model)
+        for model in (models.DESIGNER, models.GENERATOR, models.SOLUTION_WRITER, models.SOLUTION_CHECKER, models.CODER):
+            self.assertEqual(self._sent(model), [(True, None)], model)
+
+    def test_no_cap_after_the_switch_to_airouter(self):
+        sent = []
+
+        def client(where=None):
+            def create(**kw):
+                sent.append((where, "max_tokens" in kw))
+                if where == "openrouter":
+                    raise type("Err", (Exception,), {"status_code": 401})("Error code: 401")
+                return _reply('{"answer": "2"}')
+            return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        with mock.patch.dict(os.environ, {"OPENROUTER_KEY": "or-test", "AIROUTER_KEY": "ar-test", "LLM_ROUTER": ""}), \
+                mock.patch.object(models, "_OPENROUTER_OUT", threading.Event()), \
+                mock.patch.object(models, "_client", client), mock.patch("builtins.print"), \
+                mock.patch.object(models.SPEND, "add", lambda *a: None):
+            models.ask_json("coder", models.TRACE_CHECKER, "s", "u")
+        self.assertEqual(sent, [("openrouter", False), ("airouter", False)])
+
 
 class Keys(unittest.TestCase):
     def test_a_key_for_the_router_the_model_goes_to(self):
@@ -132,6 +212,17 @@ class Keys(unittest.TestCase):
             self.assertTrue(models.key_is_set("microsoft/phi-4"))
         with mock.patch.dict(os.environ, {"OPENROUTER_KEY": "your-key-here", "AIROUTER_KEY": ""}):
             self.assertFalse(models.key_is_set())                          # the .env placeholder
+
+    def test_no_script_goes_round_the_router(self):
+        """The author, 2027-01-01: airouter takes over when OpenRouter does not work, in the scripts too (the batch driver and two
+        calibration tools read OPENROUTER_KEY themselves and stopped without it)."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        for f in ("generate_questions.py", "calibration/anchor_calibration.py", "calibration/council_eval.py"):
+            with open(os.path.join(root, f), encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertNotIn('environ.get("OPENROUTER_KEY"', text, f)
+            self.assertNotIn("openrouter.ai/api", text, f)
+            self.assertIn("key_is_set()", text, f)
 
 
 class JevRetries(unittest.TestCase):
@@ -164,6 +255,24 @@ class JevRetries(unittest.TestCase):
         out, tries, pauses = self._post([401])
         self.assertIsInstance(out, RuntimeError)
         self.assertEqual((tries, pauses), (1, []))
+
+    def test_jev_moves_to_airouter_when_openrouter_does_not_work(self):
+        from core.pipeline import refine
+        self.addCleanup(models._OPENROUTER_OUT.clear)
+        self.addCleanup(models._NOT_ON_OPENROUTER.clear)
+        airouter = SimpleNamespace(post=lambda *a, **k: {"answers": {"q": {"noul": 0.7}}, "usage": {}})
+        import io
+        import urllib.error
+        for status in (401, 503):
+            models._OPENROUTER_OUT.clear()
+            models._NOT_ON_OPENROUTER.clear()
+            err = mock.Mock(side_effect=lambda *a, **k: (_ for _ in ()).throw(
+                urllib.error.HTTPError("u", status, "x", {}, io.BytesIO(b"{}"))))
+            with mock.patch.dict(os.environ, {"OPENROUTER_KEY": "or-test", "AIROUTER_KEY": "ar-test", "LLM_ROUTER": ""}), \
+                    mock.patch("urllib.request.urlopen", err), mock.patch("time.sleep"), \
+                    mock.patch.object(models, "_client", lambda where=None: airouter), \
+                    mock.patch.object(models.SPEND, "add", lambda *a: None):
+                self.assertIn("q", refine._jev_post({"x": 1}, {"q": {"type": "noul"}}, "t"), status)
 
     def test_an_overloaded_router_is_retried(self):
         out, tries, _ = self._post([503, 503])

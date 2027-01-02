@@ -43,6 +43,7 @@ from __future__ import annotations
 import random
 
 from core import dedup, models
+from core.pipeline import question_review
 from core.engine import sandbox
 from core.pipeline.qf_shortcut import shortcut_problem  # noqa: E402
 from core.engine.base import ChainResult
@@ -62,7 +63,8 @@ from core.pipeline.qf_writer import (  # noqa: F401, E402
     WRITE_TRIES, BLANK_RULES, write_question, STANDARD_CONSTANTS, _RESERVED, _num, parse_values,
     blank_problems, constant_names, _typical, preview_text, previous_text, blank_names, blank_spec, ask_problem)
 from core.pipeline.qf_checks import (  # noqa: F401, E402
-    COHERENCE_REJECT_AT, MIN_TRAPS, _squash, unneeded, question_problems, trace_problems, COHERENCE_QUESTIONS,
+    COHERENCE_REJECT_AT, MIN_TRAPS, _squash, unneeded, question_problems, rounding_problems, trace_problems,
+    COHERENCE_QUESTIONS,
     COHERENCE_PERCENTILE, LOOSER_PERCENTILE, _pct, _coherence_cuts, coherence_scores, coherence_problems,
     LEVELS, LEVEL_INSTRUCTIONS, _level_floor, jev_level, level_problem, _IMPOSSIBLE_VALUE, explain,
     _unused_by_name)
@@ -241,12 +243,16 @@ def write_and_solve(adapter, cand, twist, bb, rng, previous=None, feedback=None,
             if left:                             # a drawn formula the program never called and that cannot go
                 probs.append(f"the program never calls {', '.join(f'step_{t}' for t in left)}")
             probs += trace_problems(run, asks, stem)   # K_c as K_p, contradicting data, unreal element, k units
+        if not probs and blanks:
+            probs = rounding_problems(code, {g["quote"]: g["value"] for g in run["givens"]}, run["answer"])
         if not probs:
             probs = coherence_problems(stem)     # only drafts that pass every code check are sent to Jev
         if not probs:                            # does the hidden step change the answer? (one coder call)
             sp = shortcut_problem(design, stem, code, run,
                                   {g["quote"]: g["value"] for g in run["givens"]} if blanks else None, bb)
             probs = [sp] if sp else []
+        if not probs:                            # is the question itself right? (two reviewers)
+            probs = question_review.problems(stem, run["trace"])
         if probs:
             bb.note("question_rejected", attempt=attempt + 1, problems=probs)
             print(f"    question rejected ({attempt + 1}/{WRITE_TRIES}): {'; '.join(probs)[:220]}")

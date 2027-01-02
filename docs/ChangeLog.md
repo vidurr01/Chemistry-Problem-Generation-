@@ -2,6 +2,291 @@
 
 This file records every repository change. Newest entries go at the top. Each entry lists which files changed, what changed, why when useful, and any behaviour or configuration impact.
 
+## 2027-01-02
+
+### Inorganic: amount questions with two routes, a hard trap in each (the author: "Build it")
+- New `core/pipeline/inorg_two.py`, `tests/test_inorg_two.py`; hooks in `inorg_linked.check`, `make`, `inorg_pick`; `inorg_linked.colour_hint` taken out of `evaluate`. No paid calls.
+
+### Inorganic: Gemini chooses option questions among all ready sets of four reactions (the author: "Use the ready sets")
+- `inorg_options.sets`, `menu`; `inorg_pick.picks`, `menu`. No paid calls.
+
+### Inorganic: complete hydrolysis of XeF6 said, only groups that can make an option question offered (the author: "Make both fixes")
+- `knowledge/reaction_graph_inorg.json` (one condition), `inorg_options.ready`. No paid calls.
+
+### Inorganic: option questions remember earlier ones, the list shows pairs that cannot stand together, no real question by the old kind (the author: "Make all three")
+- `inorg_options.menu`, `_together`, `SHARED`, `earlier`; `inorg_pick.picks`, `reaction_cand`. No paid calls.
+
+### Inorganic: no property of "the product" where two products hold the same element; the ion counts for its salt (the author: "Make both changes")
+- `inorg_products.unclear`, `inorg_qfirst.check_products`, `inorg_options.groups`, `inorg_pick.reaction_cand`, `menu`. Luna's check of the 16 new products: $0.0023.
+
+### Inorganic: 20 hard traps from the 2026 paper and the questions fewest solved (the author: "Add all 20")
+- `knowledge/inorg_condition_variants.json` (16 reactions, 4 labels, `real_questions_not_stored`), `knowledge/inorg_linked.json` (one source); `inorg_products.made_too`,
+  `inorg_qfirst._traps`, `inorg_options.groups`, `inorg_linked._stored_steps`, `_real_formulas`. No paid calls.
+
+### Inorganic: option questions need two hard traps; missed labels, alternatives and copied 2025 results corrected (the author: "Make all three")
+- `inorg_options.ready`, `MIN_HARD`; `inorg_products.student_answers`, `_NOT_THEIRS`; `inorg_qfirst._graph`; `knowledge/inorg_condition_variants.json`. No paid calls.
+
+### Inorganic: option questions whose options are separate reactions (the author: option questions next)
+- New `core/pipeline/inorg_options.py`, `tests/test_inorg_options.py`; hooks in `inorg_pick` and `inorg_qfirst`. No paid calls.
+
+### Inorganic: long questions without P, Q, R, three steps or more, no copy by structure, no telling colour (the author: "Make all three")
+- `inorg_pick._sequences`, `LONG`, prompt; `inorg_linked.built_like`, `build`, `evaluate`. No paid calls.
+
+### Inorganic: linked amount questions as the main kind, no hidden formula in an option, facts only where they belong (the author: "Make all three")
+- `inorg_pick._sequences`, `_species`, prompt; `inorg_exceptions.belonging`; `inorg_qfirst.stated_weight`, `evaluate`, `exceptions_text`. No paid calls.
+
+### Inorganic: number questions preferred, no option prints the trap, only workable amount questions offered (the author: "Make the changes")
+- `inorg_linked.workable`, `choices_text`; `inorg_qfirst` design prompt and `evaluate` (`_lure` removed, count 6-8 items); `inorg_pick` prompt;
+  `inorg_asks._molar_mass` (stored once). No paid calls.
+
+### Inorganic: true/false pairs labelled by student results (the author: "Label the pairs")
+- `inorg_products.student_answers`, `inorg_exceptions.label`, `inorg_statements.RULES` (45 more easy), prompt and menu of `inorg_pick`. No paid calls.
+
+### Data: official student results of 2014 and 2016-21 (the author: "Search for them")
+- `performance_data` of 250 questions filled from the reports on jeeadv.ac.in, matched by question text. Proven traps 7 -> 27. No paid calls.
+
+### Inorganic: traps labelled by student results, every statement depends on a trap, joined options optional, thinking back to low (the author)
+- `inorg_products.student_result`, `level`, `trap_sources`; `inorg_qfirst.evaluate`, `JOIN_RULE`; `inorg_pick._mark`. No paid calls.
+
+### Inorganic: high design thinking, joined options, exceptions only where the total needs them (the author)
+- `inorg_qfirst.DESIGN_LEVEL`, `_holds`, `_falls`, `JOIN_RULE`. Inorganic only. Trial $0.3688, one of four questions finished (`outputs/stage23_four_c_20270102.json`).
+
+### Inorganic: five fixes after the first four real questions (the author)
+- `inorg_qfirst._lure`, `shuffle`; `inorg_exceptions.fitting`; `inorg_linked.steps_text`. All subjects: `core/models.py` `Spend.cap`, `reserve`, `CapReached`
+  (off unless a cap is set). Paid before the fixes: $0.1845 (`outputs/stage23_four_20270102.json`).
+
+### Inorganic: matching lists, and the 184 true/false pairs judged blind (the author)
+- `write_options`: the options of "X and Y are, respectively" come from a Gemini call of their own. Noted for organic and physical in `handoff.md`, not built there.
+- `inorg_qfirst._match`, `_fits`; formats without statements need no exception. `outputs/pairs_check_20270102.json`: 183 of 184 agree, $0.0118.
+
+### Inorganic: trap total 2.5 with an exception and a hard trap; format "respectively" (the author)
+- `inorg_qfirst.MIN_TOTAL`, `ASKS_SPECIES`; `inorg_exceptions.worth`, `naming`; clearer instructions in `inorg_pick.py`.
+- Paid stage 1 runs: $0.0728 and $0.0769 (`outputs/stage1_check_complete_20270102.json`, `..._complete2_...`).
+
+### Inorganic: Gemini picks the reactions, traps and exceptions (the author)
+- New `core/pipeline/inorg_pick.py`, `tests/test_inorg_pick.py`; `inorg_qfirst.GEMINI_PICKS`. Molar mass out, property `identity` in.
+- Paid stage 1 run $0.0666 (`outputs/stage1_check_gemini_picks_20270102.json`).
+
+### Inorganic: all remaining traps, and more traps in each question (the author)
+- 301 different traps in use (`docs/inorg_new_traps.md`); pool of 415 true/false pairs; `TRAP_COUNTS`, `PLAIN_CHANCE`, `easy_chance`; molar mass as a fact.
+- Paid stage 1 run $0.0154 (`outputs/stage1_check_all_traps_20270102.json`).
+
+### Inorganic: 57 more traps (problem 11, the author)
+- `knowledge/inorg_condition_variants.json`, 2 steps in `knowledge/inorg_linked.json`; linked questions also use a wrong product that no fact but the
+  amount tells apart; species without atomic masses are left out. `check_products`: an official JEE key outranks Luna in our own trap.
+- Paid: $0.0699 (`outputs/trap_suggestions_20270102.json`) and $0.0163 (`outputs/stage1_check_problem11_20270102.json`).
+
+### Inorganic: the traps of a question add up to one hard trap (the author)
+- `inorg_qfirst.MIN_WEIGHT`, `trap_weight`; `inorg_linked.trap_weight`; `inorg_statements.draw`. All 39 trapped products still come up.
+- Paid stage 1 run: 20 of 20 agree, $0.0028 (`outputs/stage1_check_trap_weight_20270102.json`).
+
+### Inorganic: Gemini chooses what a linked question asks (the author)
+- `inorg_linked.py`: `offers` (code made the combinations) is gone. `choices_text` shows Gemini the 41 kinds and the substances, `build` keys its
+  choice or says why not, `make` sends it back (`DESIGN_TRIES = 3`). Tested with fake replies only.
+- Paid stage 1 run: 19 of 20 agree, $0.0028 (`outputs/stage1_check_gemini_chooses_20270102.json`). PbO in NaOH was refused over the way to write
+  the product (Na2PbO2 or Na2[Pb(OH)4]).
+
+### Inorganic: stage 1 read by hand, facts decided, fewer repeats (problems 1 and 12, the author)
+- Two paid stage 1 runs of 20 picks: 20/20 and 19/20 agree, $0.0078 (`outputs/stage1_check_all_exceptions_20270102.json`,
+  `outputs/stage1_check_after_fixes_20270102.json`). Steps without an amount, unclear asks and senseless mass losses taken out.
+- `knowledge/inorg_approved_facts.json`: 570 facts marked as checked by an expert, 59 waiting values approved, 12 rejected, 55 left unused.
+- `inorg_qfirst.trap_uses`: a used trap is drawn less.
+
+### Inorganic: all exceptions and student mistakes of the concept book are in, easy ones with half the weight (the author)
+- `knowledge/inorg_statements.json`: 184 new true/false pairs (415 rules in all), new theme "atomic structure", `easy`, `same_as`.
+  `inorg_statements.weight`, `inorg_exceptions.offer` (a weighted random draw). Three mistakes of the book corrected, see `handoff.md`.
+
+### Inorganic: the 41 approved exceptions in every question type (problem 13, the author)
+- New `core/pipeline/inorg_exceptions.py`, `tests/test_inorg_exceptions.py`; 37 rules E... in `knowledge/inorg_statements.json`; 15 steps in
+  `knowledge/inorg_linked.json`. One option of a reaction question, a second part "m + n" in linked and list questions, one statement of any topic.
+- Paid: $0.0008, Luna wrote the same equation for all 15 steps (`outputs/stage1_check_problem13_20270102.json`).
+
+### Inorganic: linked questions designed and written by models, on by default; problem 8 closed (the author)
+- New `core/pipeline/inorg_asks.py`: 41 kinds of thing to ask, each worked out by code. `inorg_linked.py`: the concept book's balanced reactions are
+  connected (41 -> 278 steps), `offers()` gives the designer about 14 kinds, Gemini Pro designs, Flash writes, code keys. This replaces "made by code"
+  and "off by default" in the entry below. `inorg_qfirst.LINKED_SHARE = 0.25`.
+- `copies()` also stops the same two products in a row from another start. Linked questions get the blind product check of reaction questions.
+- `knowledge/inorg_linked.json`: 10 more steps, 5 with a trap from an official JEE answer.
+- Paid: $0.0023 (`outputs/stage1_check_linked_book_20270102.json`) and $0.0018 (`outputs/stage1_check_problem8b_20270102.json`).
+
+### Inorganic: a new question type "linked", one or two traps in every type, no copies of real questions (the author)
+- New `core/pipeline/inorg_linked.py`, `knowledge/inorg_linked.json`, `tests/test_inorg_linked.py`: 2 to 4 linked steps that end in an amount or a
+  property, made and keyed by code. `INORG_ONLY=linked`; off by default. Problem 10.
+- One trap in most questions, two related ones in some, never three: `inorg_qfirst._pick_chains`, `_theme`; `inorg_statements.draw`;
+  `inorg_list.draw`. Basis: 42 real reaction questions and 61 real multi-correct questions.
+- `inorg_qfirst._list_question`: a code-made question close to a stored JEE question is thrown away before anything is paid for.
+  `inorg_linked.copies`: never two steps of the same real question.
+- Paid run: 39 of 41 linked steps and 9 of 10 product checks agree, $0.0069 (`outputs/stage1_check_linked_20270102.json`).
+
+### Inorganic stage 1, problem 8 (in work): JEE Advanced traps connected to the reaction questions
+- `knowledge/inorg_condition_variants.json`: 12 new reactions, 2 wrong products for existing ones, and a "hard" list, each with its JEE question ID.
+  `inorg_products.trap_reactions`, `hard_traps`. 18 of the 32 reaction rules from real papers now work; before, about 2 did.
+- `inorg_qfirst._traps`: only the right product needs approved facts; of the wrong one nothing is stated, it only has to give another answer.
+- `inorg_qfirst.draw`: a hard trap is picked twice as often as an easy one (`EASY_WEIGHT`); none was removed. A question has 1 to 3 separate
+  sequences that share no species, and enough facts for four statements. The designer's and writer's prompts say so.
+- 7 facts approved, each proven by an official JEE Advanced key (question ID saved).
+- Free run: traps 28 -> 45 (18 hard), combinations 74 -> about 450. Paid run: Luna agreed on 22 of 24, $0.0073
+  (`outputs/stage1_check_problem8_20270102.json`). The other 2 were the same product in another form (KIO3, ClO3) and were reworded; a recheck
+  was stopped at the author's request, so these 2 are not confirmed.
+
+### Inorganic stage 1, problem 7: the 3 known chemistry mistakes corrected
+- `core/engine/inorganic/properties.py`: Ni4+ is low spin, so [NiF6]2- has 0 unpaired electrons (was 4). Not approved, so still never asked.
+- `knowledge/concept_book_inorg.json` (D_052, D_055) and the rebuilt `reaction_graph_inorg.json`: Cu and Fe with H2SO4 give CuSO4 and FeSO4. The product
+  field read "FeSO4.7H2O from Fe + H2SO4" and the builder took the last formula. Only these 2 of 407 reactions changed.
+- Free run: usable chains 73 -> 74 (new: Fe -> FeSO4 -> Fe2O3, trap FeO), traps 28 -> 28. Paid run: Luna agreed on 10 of 10 chains, $0.0015
+  (`outputs/stage1_check_problem7_20270102.json`).
+- New test: no reaction may list its product as a reagent. 726 tests, no failures, 1 known skip.
+
+### Inorganic and physical: a question no ladder model solves is held, not accepted (the author: same rule as organic)
+- `core/pipeline/flow.py` `_judge`: if no model reaches the key, the question goes to `outputs/queue_unconfirmed_key_<subject>.json` and the
+  run draws again. Before, it was accepted as "hard_advanced". This also saves the hint calls for it. Parked questions follow the same rule.
+- Organic keeps its own check, unchanged. Truly very hard questions are held too, so the queue needs a person.
+- Tests: new ones in `test_inorg_qfirst.py` and `test_qfirst.py`; `test_pipeline_offline.py` expected such a question to be accepted and now
+  expects it to be held. No API calls.
+
+### Inorganic: a question whose ladder call failed is judged on the next run (the author approved the fix)
+- Before: it was parked without its key, could not be rebuilt and went on hold for good.
+- `core/pipeline/inorg_qfirst.py`: `_judge_medium_hard` parks the question with its key, values, hint and signature; new `judge_parked` judges it by
+  the same ladder rules. `run_groundup_final.py`: stores these and calls `judge_parked`. Organic and physical are unchanged.
+- Questions parked before this change still have no key. The ladder starts again from Granite.
+- 2 tests in `tests/test_inorg_qfirst.py` (reactions, lists and statements; and a question Granite solves stays rejected). No API calls.
+
+### All subjects: 44 wrong stored JEE Advanced keys corrected (the author: "Correct the keys")
+- `data/jee_advanced/*.json`: every chemistry key of 2012-25 compared with the official final key; 44 of 509 corrected (33 organic, 6 inorganic,
+  5 physical). Only `correct_answer` and `exclude_reason` changed. 6 more questions are left out of tests: no single answer, or no options in our text.
+- New `docs/jee_key_check_2027-01-02.md`: old and official keys, sources, and the entries still to fix.
+- Effect: calibration scripts mark with the right keys from now on. Saved results are unchanged. No code changed, no API calls.
+- `handoff.md`: the above, one more open problem (parked inorganic questions), and what organic and physical could take over from inorganic.
+
+## 2027-01-01
+
+### Inorganic: statement questions from the trap rules (the author: "add those")
+- New `core/pipeline/inorg_statements.py`, `knowledge/inorg_statements.json` (194 rules, each a true statement, its tempting false version and
+  the real JEE question), `tests/test_inorg_statements.py`. Four rules of one theme per question; the key is by code.
+- `core/pipeline/inorg_qfirst.py`: `INORG_ONLY=statements` makes them; rules already used in accepted questions come back less
+  (`used_statements`). Off by default, not yet tried with real models.
+- `handoff.md`: first part rewritten for a new chat. 721 tests, no failures, 1 known skip.
+
+### Inorganic: species lists built on trap rules; 171 rules; wrong stored answer keys (the author asked for all three)
+- `core/pipeline/inorg_list.py`: each species also has what the usual rule says ("usual"). A list needs at least 3 species that break it
+  (`MIN_TRAPS`) and a wrong total for a student who trusts it (trap `usual_rule`). One condition (shape, or magnetism) over all classes
+  is asked too. 23 confirmed species added. `LIST_SHARE` stays 0: Granite solved 8 of 8 of the old lists.
+- `core/engine/inorganic/properties.py`: [Cu(NH3)4]2+ is square planar, dsp2 (JEE Advanced 2014 P1 Q34); it was tetrahedral, never asked.
+  So questions may now also ask its shape as a reaction product.
+- `knowledge/inorg_approved_facts.json`: facts of these species approved, each with its source.
+- `docs/inorg_trap_rules.md`: rules from the last 53 JEE Advanced questions with a trap and from all 207 stored JEE Main ones: 75 -> 171.
+- `data/jee_advanced/*.json`: 5 wrong inorganic keys corrected (2014P2 Q27, 2015P2 Q25 and its text, 2018P1 Q3, 2021P1 Q16, 2022P2 Q15);
+  2014P1 Q31 and 2022P2 Q4 left out of calibration (several answers were accepted). Saved calibration results were not rerun.
+
+### Inorganic: single reactions, a trap in the last step, and "which product forms" (the author)
+- `core/pipeline/inorg_qfirst.py`: `CHAIN_MIN` 2 -> 1 and no more `MIN_FACTS`. Counted in 75 real questions: 12 use two or more linked
+  reactions, and most rest on one point. Only chains that end on a trap are drawn: the next step gave earlier ones away.
+- Fewer than 4 separate facts (`STATEMENT_FACTS`): the question asks which product forms ("identify"). `evaluate` refuses such a
+  question when the trap's wrong product is not among the options.
+- `knowledge/inorg_condition_variants.json`: 10 reviewed traps (11 reactions), each with its source and who checked it.
+- 27 traps and 68 chains or single reactions can be drawn (10 traps before); the most common trap is in 7 % of picks (28 % before).
+- This replaces the 5-fact rule described in the entries below. 709 tests, no failures. Not yet run with real models.
+
+### Inorganic: a chain needs a real trap, and the designer is told it (the author; first part of change 4)
+- `core/pipeline/inorg_qfirst.py` `draw`: keeps only chains where a tempting wrong product changes an answer we may ask
+  (`_traps`, from `inorg_products.rivals` and the condition variants; approved facts on both sides). Before, two designs out of two
+  were too easy, built on chains with nothing to fall for.
+- `draw` picks a trap first, each with the same chance, then a chain that has it; `_chains` lists every possible chain once. NO (not
+  N2) fits into 59 of the 80 chains: it is now in 28 % of picks (38 % before) and the only trap in 9 % (27 % before).
+- `n_facts`: d electrons, unpaired electrons, magnetism and moment count as one fact for `MIN_FACTS`.
+- `design_question`: the prompt lists the traps with what each changes. Before, the designer invented one.
+- `TRAP_RULES`, given to the designer and the writer alike: everything told about a trapped species must fit the wrong product too;
+  no added conditions ("excess oxygen"); no two statements may contradict or follow from each other. All three faults were
+  seen when stages 2 and 3 ran on NCl3 -> NH3 -> NO.
+- 80 chains are left with 10 traps, so more traps are needed before making many questions.
+- 706 tests; `test_conditions_are_posable` (physical, random draws, not touched) failed once and passed
+  16 reruns. Not yet run with real models.
+
+### Inorganic: a reaction's other products are read from the source; no thin chains (the author)
+- Cause: `reaction_graph_inorg.json` keeps one product per reaction, so XeF4 + H2O (Xe and XeO3) looked like it had one xenon
+  product. Luna named the other one, so it was stopped only by luck. A hand-made list had 6 such reactions.
+- `core/pipeline/inorg_products.py` `source_products` (with `formulas_in`, `clashing`): reads all products of each reaction from
+  the concept book. `inorg_qfirst.draw` never uses a reaction with a second product the same wording would fit: 15 reactions,
+  the 6 listed ones and 9 more. The list is no longer used there (hidden-products questions still use it).
+- `inorg_qfirst.check_products`: where the source leaves a product out (70 of 378 reactions), Luna also names the other
+  products; a clash is kept with its true reason ("also gives ..."), not as an unconfirmed product.
+- `draw`: a chain must offer at least 5 approved facts (`MIN_FACTS`; it was 1). 46 % of draws had 4 or fewer. About 364
+  different chains are left (552 before both changes).
+- Found by taking one question through the pipeline a stage at a time with real models ($0.012 so far). 701 tests, no failures.
+
+### Cheap models have no output cap (the author; all subjects)
+- `core/models.py`: `ask_json` sends no cap for the models in `NO_OUTPUT_CAP` (the ladder, both question reviewers, the trace
+  checker and the extractor), with or without the calculator, and allows 300 seconds (`UNCAPPED_TIMEOUT`) instead of
+  180. A cap only cut them off before the answer: GLM 62 times, MiniMax 22, Qwen 15, Mistral 12. The models are shared, so
+  this applies to all three subjects. Gemini and Claude Haiku, which cost far more, keep their caps,
+  and so does GPT-6 Luna, which its cap has not cut off since 2026-11-16.
+- `core/pipeline/question_review.py`: its own 12,000-token cap is gone.
+- The ladder may now solve some questions it was cut off on, so difficulty ratings may shift a little.
+- 698 tests, no failures. No live model call made.
+
+### Inorganic: a silent reviewer is not a fault in the question (change 3)
+- `core/pipeline/inorg_qfirst.py` `run`: when a reviewer gives no answer, the review is asked once more; if it still fails, the
+  question is dropped (logged as `not_reviewed`) and the next draw starts. Before, the writer was told to fix
+  "not reviewed by ...", which used up drafts. No question passes without a full review, as before.
+- Organic and physical are unchanged (listed in `handoff.md`). 694 tests, no failures. No live model call made.
+
+### airouter takes over whenever OpenRouter does not work (the author; all subjects)
+- `core/models.py` `moves_to_airouter`, used by `ask_json` and Jev (`refine._jev_post`): a refused key (401) or no credit (402)
+  moves the rest of the run to airouter; a 403, or an outage that outlasts the retries, moves that model. Before, only 402 and
+  an unknown model did, so the expired key stopped every call. OpenRouter is still tried first. A bad request or an
+  unreadable reply does not switch.
+- airouter's name for Qwen added (`alibaba/`); Granite marked as not on airouter. Its replacement there is to be decided later.
+- `generate_questions.py`, `calibration/anchor_calibration.py` and `calibration/council_eval.py` read `OPENROUTER_KEY` themselves
+  and stopped without it; they now use `models.key_is_set` and `models.ask_json`, so airouter takes over there too.
+- 691 tests, no failures. No live model call made.
+
+### Inorganic: lessons are saved once and shown when they matter (change 3)
+- `question_review.remember` / `lessons_block`: one lesson per kind of fault and reaction chain, however it is worded; shown only
+  when the new chain shares a species with it (newest 20), and used straight away (the author). Before, one flaw could fill
+  several of the 20 places and push out the starting lessons.
+- `knowledge/review_lessons.json`: each lesson now has `text`, `species` and `status` (auto, approved, rejected). The 8
+  starting ones are approved: always shown. Rejected ones are never shown or saved again.
+- The review itself is unchanged, and organic and physical do not use lessons yet (steps in `handoff.md`).
+- 686 tests, no failures. No paid call: whether a lesson prevents a repeat is still untested.
+
+### Question review: is the question itself right? (change 3, all subjects)
+- `core/pipeline/question_review.py` (new): two reviewers (`models.QUESTION_REVIEWERS`: Muse Ember 1.1, Mistral 5 Flash) read
+  the finished question and the facts behind its key, before the ladder. Faults: false fact, missing data, contradiction,
+  ambiguous, old JEE question (compared only with stored questions at least 0.4 alike). Each needs an exact quote.
+- Fix loop: the fault and its fix go to the writer through each subject's own retry loop, and the new draft is reviewed
+  again (`CLAIM_RETRIES` 1 -> 2 for organic and inorganic; physical keeps `WRITE_TRIES` 2). Still flawed: next draw.
+- `qf_checks.rounding_problems` / `sandbox.rounding_spread` (physical, code only): rejects a question whose answer moves more
+  than 8 % when one stated value is rounded.
+- Tested for $0.48 (`outputs/question_review_20270101/`): the reviewers flag 6 of the 10 known wrong questions, 3 of 3 wrong
+  ones they had not been tuned on, both faulty test questions of 2026-12-31, and 0 of 13 good ones not used for tuning.
+  With the rounding check and the approved-facts gate, 9 of the 10 are stopped; 202925 (organic) is not. 025814 is flagged
+  for a different reason than the review gave. The same question can get another verdict on another run.
+- Second pass the same day: each reviewer reads twice (`READS`), one finding is enough. Retest: **7 of 10** known wrong (target
+  was 8), 5 of 5 other wrong ones, 0 of 13 good ones. Never caught by reading: 130818 (CuS), 202925, 233850.
+- Inorganic loop: every rewrite gets the rejected draft and ALL faults found so far, not only the latest. Faults are kept in
+  `knowledge/review_lessons.json` (8 known ones to start) and shown to the designer and writer of later questions.
+- One real loop test (planted P4 + NaOH flaw): found by the reviewers, fixed by the writer ("a gaseous product X"), passed the
+  recheck. Cost of this pass about $0.25.
+- Test fix: `tests/test_org_qfirst.py` `EndToEnd` wrote to and deleted the real `outputs/org_checkpoint.json`; it now uses a
+  temporary one. The file was restored from git (the parked 4-(4-bromobutyl)benzonitrile question); an uncommitted version
+  from before 2026-12-31 is lost.
+
+### Inorganic: nothing is asked unless it is approved (the author)
+- `core/engine/inorganic/species.py`: `askable` returns only facts approved in `knowledge/inorg_approved_facts.json` with the
+  value code computes now; no file, no facts. `known` is everything computed, used only to
+  compare species (`inorg_products.same_answer`, `other_form`) and by engine tests. Species lists obey it too.
+- `tools/inorg_facts.py` (new): `sync`, `list`, `set`. Waiting facts: `docs/inorg_facts_to_decide.md`.
+- Sorted by Claude, not confirmed by an expert (12 approved by the author from JEE answers): 583 approved, 100 waiting, 51 rejected. New code errors found while
+  sorting: N2O non-polar, HF with 2 unpaired electrons, LiH bond order 0, SiO3 2- flat, a neutral "NH4".
+- Effect until the waiting facts are decided: 912 -> 734 askable property values, trap reactions 38 -> 23, chains about the same
+  (465 in 1,500 draws). Of 39 rated inorganic questions in the 138 set, 20 use a waiting fact.
+
+### Inorganic: one list of facts no question may ask (step 1, now part of the approval file)
+- The do-not-ask lists of `inorg_list.py` and `inorg_products.py` applied to some question types only. First moved into
+  `species.askable`, then replaced the same day by "rejected" records in `knowledge/inorg_approved_facts.json`: one mechanism.
+- Added, not checked by an expert: Al(OH)3 basicity, basicity of oxides, CuS magnetism, SiO2 shape and hybridisation.
+- On the 138 set: blocks 2 of the 3 wrong inorganic questions (130818, 224551).
+
 ## 2026-12-31
 
 ### Inorganic questions are designed and written by API models (the author)

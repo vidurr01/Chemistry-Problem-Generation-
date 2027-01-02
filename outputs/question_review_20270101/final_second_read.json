@@ -1,0 +1,358 @@
+[
+ [
+  "BAD",
+  "GEN_20261124T101359",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": [
+    {
+     "fault": "missing_data",
+     "quote": "Calculate the equilibrium constant Kc for the initial disproportionation reaction, assuming the volume of the aqueous phase remains constant and the activity of water is unity.",
+     "why": "The data determine equilibrium moles, but [NO] for NO(g) requires the gas-phase volume while [HNO2] and [HNO3] require the aqueous volume; neither the volumes nor their ratio is given. The numerical value 1.64 results only from an unstated treatment using one common volume for all species, so Kc is not uniquely determined as written."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T025814",
+  "physical",
+  {
+   "meta": [
+    {
+     "fault": "false_fact",
+     "quote": "{\"slope\": -10400, \"plot\": \"ln K\"}; result {\"delta_h\": 86.466}",
+     "why": "The question gives a positive slope of 10400 K, so -ΔH°/R = +10400 and ΔH° = -86.466 kJ mol^-1, not +86.466 kJ mol^-1. Fact 2 therefore contradicts the question, while fact 3 subsequently uses the correct negative ΔH°."
+    }
+   ],
+   "mistralai": [
+    {
+     "fault": "false_fact",
+     "quote": "given {\"slope\": -10400, \"plot\": \"ln K\"}; result {\"delta_h\": 86.466}",
+     "why": "The question states a positive slope of 10400 K, which requires ΔH° = −86.466 kJ mol^-1, not +86.466 kJ mol^-1. Fact 2 also silently reverses the stated slope's sign."
+    },
+    {
+     "fault": "contradiction",
+     "quote": "\"delta_h\": -86.4656",
+     "why": "Fact 3 uses ΔH° = −86.4656 kJ mol^-1 whereas fact 2 reports +86.466 kJ mol^-1. The reported temperature and ΔG° rely on the negative value; with fact 2's positive enthalpy and negative slope, the required K could not be reached at any positive temperature."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T130818",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T133759",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": [
+    {
+     "fault": "missing_data",
+     "quote": "T_c = 8a/27Rb; P_c = a/27b²; V_c = 3b",
+     "why": "These relations require the assumption that SO2 obeys the van der Waals equation, but the question never states that assumption. For a general gas, the supplied temperature, reduced temperature, and total critical volume do not determine the critical pressure, so the reduced pressure is underdetermined."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T185937",
+  "organic",
+  {
+   "meta": [
+    {
+     "fault": "false_fact",
+     "quote": "Compound T gives a positive carbylamine test.",
+     "why": "The amino phenyl ester formed on nitrile reduction cyclises to the six-membered secondary lactam 5-methylpiperidin-2-one with loss of p-bromophenol. A secondary lactam has no primary amine group and does not give a positive carbylamine test."
+    }
+   ],
+   "mistralai": []
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T201945",
+  "inorganic",
+  {
+   "meta": [
+    {
+     "fault": "ambiguous",
+     "quote": "Heating P₄ with NaOH and H₂O in alkaline medium gives the P-containing product <X>.",
+     "why": "This reaction produces both PH3 and NaH2PO2 as phosphorus-containing products, and nothing in the question specifies which one is <X>. The trigonal-pyramidal/polar molecular properties in options A and C apply to PH3, not to the ionic hypophosphite product, so two sensible readings give different answers."
+    }
+   ],
+   "mistralai": [
+    {
+     "fault": "ambiguous",
+     "quote": "Heating P₄ with NaOH and H₂O in alkaline medium gives the P-containing product <X>.",
+     "why": "This reaction gives both PH3 and NaH2PO2, and both are phosphorus-containing products. The key silently selects PH3; selecting NaH2PO2 instead changes the evaluation of options (A) and (C), so the question does not define a unique correct option set."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T202925",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T204811",
+  "physical",
+  {
+   "meta": [
+    {
+     "fault": "contradiction",
+     "quote": "The remaining 278 mL portion is titrated to the phenolphthalein end point",
+     "why": "With total volume 575 mL and a first portion of 161 mL, the remaining volume would be 414 mL, not 278 mL; 161 + 278 = 439 mL, leaving 136 mL unaccounted for despite the word 'remaining'."
+    }
+   ],
+   "mistralai": [
+    {
+     "fault": "contradiction",
+     "quote": "of total volume 575 mL. A 161 mL portion of this solution is treated with 0.0369 mol of solid sodium hydroxide (NaOH) to form a buffer. The remaining 278 mL portion is titrated to the phenolphthalein end point",
+     "why": "After removing 161 mL from 575 mL, 414 mL must remain, not 278 mL; 136 mL is unaccounted for. The stated total volume, first aliquot, and description of 278 mL as the remaining portion cannot all be true."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T224551",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": [
+    {
+     "fault": "false_fact",
+     "quote": "\"<Y> is a monobasic acid\"; result {\"computed value\": 1, \"statement true\": true}",
+     "why": "Y is Al(OH)₃, an amphoteric hydroxide, not a monobasic acid. Thus option (B) is false and the key fact incorrectly marks it true, requiring correction of the answer key."
+    }
+   ]
+  }
+ ],
+ [
+  "BAD",
+  "GEN_20261125T233850",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "unseen_bad",
+  "GEN_20261125T022806",
+  "physical",
+  {
+   "meta": [
+    {
+     "fault": "false_fact",
+     "quote": "forward and reverse rate constants of 0.101 s^-1 and 1.63 s^-1, respectively",
+     "why": "The reverse dimerisation 2NO2 -> N2O4 is second order, so kb cannot be in s^-1; kf/kb is Kc with concentration units, not dimensionless Kp. Equating 0.061963 to Kp1 in the van't Hoff equation and to Kp = KxP mixes Kc and Kp, omitting the required RT/standard-state conversion and giving an incorrect operating temperature."
+    }
+   ],
+   "mistralai": "ERR 'faults'"
+  }
+ ],
+ [
+  "unseen_bad",
+  "GEN_20261125T031247",
+  "physical",
+  {
+   "meta": [
+    {
+     "fault": "contradiction",
+     "quote": "the standard cell potential is 0.713 V at 299 K",
+     "why": "E°=0.713 V implies K=exp(nFE°/RT)≈1×10^12 at 299 K, whereas kf/kb=921000/0.0121≈7.6×10^7. The stated electrochemical and kinetic data therefore give incompatible ΔG° and ΔS° for the same reaction and cannot all be true."
+    },
+    {
+     "fault": "false_fact",
+     "quote": "-146.01",
+     "why": "Fact 3's ΔS°=-146.01 J K⁻¹ mol⁻¹ contradicts fact 2's electrochemical ΔS°=-66.778 J K⁻¹ mol⁻¹; both cannot describe the same standard reaction at 299 K."
+    }
+   ],
+   "mistralai": []
+  }
+ ],
+ [
+  "unseen_bad",
+  "GEN_20261125T041311",
+  "physical",
+  {
+   "meta": [
+    {
+     "fault": "false_fact",
+     "quote": "K3PO4",
+     "why": "K3PO4 has molar mass about 212 g/mol, so 18.9 g is about 0.089 mol. The fact's 0.112 mol corresponds to molar mass 168.08 g/mol and A(M) about 24.4 g/mol, not potassium."
+    },
+    {
+     "fault": "contradiction",
+     "quote": "unknown alkali metal phosphate (M3PO4)",
+     "why": "The stated yield, oxygen count and masses imply A(M)=(168.08-94.97)/3=24.4 g/mol. No alkali metal has this atomic mass, e.g. Na is about 23.0 and K about 39.1 g/mol, so the data cannot describe an alkali metal phosphate."
+    }
+   ],
+   "mistralai": [
+    {
+     "fault": "false_fact",
+     "quote": "\"balanced_equation\": \"3 CaCl2(aq) + 2 K3PO4(aq) -> Ca3(PO4)2(s) + 6 KCl(aq)\"",
+     "why": "The question leaves M unidentified, so fact 4 cannot replace it by potassium. The limiting reagent should be labelled M3PO4; moreover, K3PO4 would not have the molar mass 168.080584265 g mol^-1 used in fact 5."
+    },
+    {
+     "fault": "contradiction",
+     "quote": "unknown alkali metal phosphate (M3PO4)",
+     "why": "The numerical data require M(M3PO4) = 168.0806 g mol^-1 and therefore A(M) = (168.0806 − 94.97)/3 = 24.3702 g mol^-1, or 24.4 g mol^-1 to 3 significant figures. No alkali metal has this atomic mass, so the stated values describe an impossible substance."
+    }
+   ]
+  }
+ ],
+ [
+  "new_bad",
+  "202",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": "ERR 'faults'"
+  }
+ ],
+ [
+  "new_bad",
+  "303",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T140202",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T130827",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T193315",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T021939",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261119T005804",
+  "physical",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261124T061042",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261124T092340",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T030619",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261124T071957",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T031625",
+  "organic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T034226",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T032722",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ],
+ [
+  "good",
+  "GEN_20261125T135003",
+  "inorganic",
+  {
+   "meta": [],
+   "mistralai": []
+  }
+ ]
+]

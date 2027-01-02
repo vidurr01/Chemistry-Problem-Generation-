@@ -117,8 +117,9 @@ class Draw(unittest.TestCase):
     def test_no_shape_asked_of_ionic_or_polymeric_solids(self):
         pool = IP._pool(EDGES)
         for fam in ("geometry", "hybridisation"):
-            self.assertFalse({r["edge"]["to"] for r in pool[fam]} & {"PbCl2", "SnCl2", "AlCl3", "BeCl2", "Al(OH)3"})
-            self.assertFalse({r["edge"]["to"].split("·")[0] for r in pool[fam]} & IP.NO_SHAPE)       # the audit's rulings
+            self.assertFalse({r["edge"]["to"] for r in pool[fam]} & {"PbCl2", "SnCl2", "AlCl3", "Al(OH)3"})
+            self.assertFalse({r["edge"]["to"].split("·")[0] for r in pool[fam]}                   # the audit's rulings
+                             & {"PH4Br", "N2O", "SbOCl", "SiO2"})
         self.assertNotIn("AsH3", {r["edge"]["to"] for r in pool["hybridisation"]})
         mag = {r["edge"]["to"] for r in pool["magnetism"]}
         self.assertIn("[Cu(NH3)4]SO4·H2O", mag)                  # d9: paramagnetic stays askable
@@ -218,22 +219,22 @@ class Review20261125b(unittest.TestCase):
     def test_hydride_states(self):
         for sid, el, ox in (("B2H6", "B", 3), ("NaBH4", "B", 3), ("LiAlH4", "Al", 3), ("SiH4", "Si", 4),
                             ("H3BO3", "B", 3), ("PH3", "P", -3)):
-            self.assertEqual(S.askable(sid)[f"oxidation_state:{el}"], ox, sid)
+            self.assertEqual(S.known(sid)[f"oxidation_state:{el}"], ox, sid)
 
     def test_interhalogen_states(self):
-        self.assertEqual(S.askable("ICl")["oxidation_state:Cl"], -1)
-        self.assertEqual(S.askable("ICl")["oxidation_state:I"], 1)
-        self.assertEqual(S.askable("ICl3")["oxidation_state:Cl"], -1)
-        self.assertEqual(S.askable("IF7")["oxidation_state:I"], 7)
+        self.assertEqual(S.known("ICl")["oxidation_state:Cl"], -1)
+        self.assertEqual(S.known("ICl")["oxidation_state:I"], 1)
+        self.assertEqual(S.known("ICl3")["oxidation_state:Cl"], -1)
+        self.assertEqual(S.known("IF7")["oxidation_state:I"], 7)
 
     def test_nickel_carbonyl(self):
-        a = S.askable("Ni(CO)4")
+        a = S.known("Ni(CO)4")
         self.assertEqual((a["complex_geometry"], a["complex_hybridisation"], a["complex_magnetism"]),
                          ("tetrahedral", "sp3", "diamagnetic"))
 
     def test_ammonium_nitrate_has_no_average_n(self):
-        self.assertNotIn("oxidation_state:N", S.askable("NH4NO3"))
-        self.assertEqual(S.askable("NH4Cl")["oxidation_state:N"], -3)
+        self.assertNotIn("oxidation_state:N", S.known("NH4NO3"))
+        self.assertEqual(S.known("NH4Cl")["oxidation_state:N"], -3)
 
     def test_leading_formula_keeps_case(self):
         self.assertEqual(IP.lead_lower("I₂ vapour"), "I₂ vapour")

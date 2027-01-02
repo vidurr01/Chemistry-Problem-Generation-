@@ -82,7 +82,7 @@ the wording.
 ## Quick start
 
 **Requirements:** Python 3.12+, an [OpenRouter](https://openrouter.ai/) key. An
-[airouter.in](https://airouter.in/) key is optional and is used when OpenRouter runs out of credit.
+[airouter.in](https://airouter.in/) key is optional and is used when OpenRouter does not work (no credit, a refused key, an outage).
 
 ```bash
 pip install -r requirements.txt      # openai, sympy, scipy, pint, rdkit, reportlab
@@ -167,7 +167,7 @@ python tools/step_by_step.py real                # a real JEE Advanced question 
 | `AIROUTER_KEY` | optional fallback router |
 | `LLM_ROUTER=airouter` | send calls to airouter.in instead of OpenRouter |
 | `PHYS_FIT=off` | skip Jev's formula-fit scoring in physical draws |
-| `INORG_ONLY=products\|system\|list` | make only that inorganic question kind, worded by code (off by default) |
+| `INORG_ONLY=linked\|products\|system\|list\|statements` | make only that inorganic question kind (linked is on by default for 25 % of draws, the others are off) |
 
 ---
 
@@ -253,7 +253,7 @@ Formats: `msq`, `mcq_correct`, `count`, `integer`. Flow: `core/pipeline/org_qfir
 
 ## Models
 
-All calls go through OpenRouter first and airouter.in when OpenRouter runs out of credit. The
+All calls go through OpenRouter first and airouter.in when OpenRouter does not work. The
 roster lives in `core/models.py`.
 
 | Role | Model | Does |

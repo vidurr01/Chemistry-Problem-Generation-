@@ -60,7 +60,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRYPOINT = os.path.join(HERE, "run_groundup_final.py")
 
 from subject_config import OUTPUT_DIR, SUBJECT_CONFIGS
-from core.llm import load_env
+from core import models
 from core.pipeline.adapters import ADAPTERS
 
 SUBJECTS = ("organic", "inorganic", "physical")
@@ -123,13 +123,6 @@ def stamp(msg):
     """Print a timestamped, flushed line so batch transitions are always visible,
     even while the child subprocess is quiet (loading, waiting on the API)."""
     emit(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}")
-
-
-def load_env_key():
-    """Read .env the same way run_groundup_final.py does, so a missing key fails
-    here instead of after spinning up a subprocess."""
-    load_env()
-    return os.environ.get("OPENROUTER_KEY", "")
 
 
 def count_questions(path):
@@ -344,10 +337,9 @@ def main():
     if unavailable and all(targets[s] <= 0 or s in unavailable for s in SUBJECTS):
         return 1
 
-    key = load_env_key()
-    if not key or "your-openrouter-key-here" in key:
-        print("ERROR: OPENROUTER_KEY is not set.")
-        print("  Put your key in a .env file next to this script:  OPENROUTER_KEY=sk-or-...")
+    if not models.key_is_set():                    # here, not after spinning up a subprocess
+        print("ERROR: no OPENROUTER_KEY or AIROUTER_KEY is set.")
+        print("  Put a key in a .env file next to this script:  OPENROUTER_KEY=sk-or-...")
         return 1
 
     if args.log:

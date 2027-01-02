@@ -389,11 +389,13 @@ class EndToEnd(unittest.TestCase):
                   mock.patch.object(models, "key_is_set", lambda *a: True),
                   mock.patch.object(dedup, "STORE", __import__("pathlib").Path(self.tmp, "seen.json")),
                   mock.patch.object(queues, "_OUT", self.tmp),
+                  mock.patch.object(OQ, "CHECKPOINT", os.path.join(self.tmp, "cp.json")),   # never the real parked question
                   mock.patch("tools.results.promote", lambda *a, **k: 0),
                   mock.patch.object(entry, "compute_meta_tags_for_subject", lambda *a, **k: {"stub": True}),
                   mock.patch("core.pipeline.qf_design.design_problems", lambda d, *a, **k: None),
                   mock.patch("core.pipeline.qf_checks._level_floor", lambda *a, **k: None),
                   mock.patch.object(OQ, "draw", lambda *a, **k: dict(self.cand)),
+                  mock.patch("core.pipeline.question_review.problems", lambda *a, **k: []),   # no paid reviewer
                   mock.patch("core.pipeline.org_start.pick_start",
                              lambda *a, **k: {"name": "propane", "smiles": "CCC", "why": "", "stats": {}, "tries": 1})]
         for x in self.p:

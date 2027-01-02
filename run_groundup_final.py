@@ -34,7 +34,7 @@ from core import dedup, models
 from core.blackboard import Blackboard
 from core.engine.base import EngineError, round_sig
 from core.llm import write_json_atomic
-from core.pipeline import flow, stages
+from core.pipeline import flow, inorg_qfirst, stages
 from core.pipeline.adapters import FACT_ADAPTERS, adapter_for
 from subject_config import (compute_meta_tags_for_subject, get_subject_config, load_coverage_for_subject,
                             save_coverage)
@@ -283,6 +283,10 @@ def _rebuild_parked(item, chain_adapter, config, rng):
         cand = {"edges": item["edges"], "nodes": item["nodes"], "chapters": item["chapters"], "txs": item["txs"],
                 "trap_ids": [], "description": "", "_fact": fq}
         return fa, cand, None, fa.result(fq)
+    if item.get("result"):                       # inorganic: nothing to compute again, its key is stored
+        cand = {"edges": item["edges"], "nodes": item["nodes"], "chapters": item["chapters"], "txs": item["txs"],
+                "_hint": item["hint"]}
+        return chain_adapter, cand, None, None
     if item.get("qfirst"):                       # question first: random formulas, run its program again
         from types import SimpleNamespace
         from core.pipeline.qfirst import rebuild_result
@@ -325,7 +329,10 @@ def recheck_pending(subject, config, adapter, coverage, log):
         bb.start_chain(cand)
         bb.current["rounds"] = item.get("rounds", 0)
         try:
-            decision = flow.judge(item_adapter, cand, plan, item["values"], result, item["stem"], bb, log)
+            if item.get("result"):
+                result, decision = inorg_qfirst.judge_parked(item_adapter, cand, item, bb, log)
+            else:
+                decision = flow.judge(item_adapter, cand, plan, item["values"], result, item["stem"], bb, log)
         except flow.Parked as p:
             item["recheck_failures"] = item.get("recheck_failures", 0) + 1
             item["last_error"] = p.item.get("error")
@@ -341,7 +348,7 @@ def recheck_pending(subject, config, adapter, coverage, log):
         if decision["decision"] == "accept":
             payload = {"cand": cand, "plan": plan, "values": item["values"], "scenario": item.get("scenario", ""),
                        "result": result, "stem": item["stem"], "decision": decision,
-                       "sig": flow._signature(item_adapter, cand, item["values"])}
+                       "sig": item.get("sig") or flow._signature(item_adapter, cand, item["values"])}
             try:
                 save_accepted(subject, config, coverage, payload, bb, log)
             except Exception as e:
@@ -481,6 +488,8 @@ def main():
                                            "preset": last_q.get("preset")},
                                 "values": {g["quote"]: g["value"] for g in last_q.get("givens") or []},
                                 "stem": last_q.get("stem")} if last_q else {}),
+                            # inorganic: its key and what the ladder needs (inorg_qfirst._judge_medium_hard)
+                            **{k: p.item[k] for k in ("values", "result", "sig", "hint") if k in p.item},
                             "rounds": bb.current["rounds"] if bb.current else 0})
         if _out_of_credits(p.item.get("error")):
             print(f"\n✗ Question parked as {pid}; it is judged first on the next run.")

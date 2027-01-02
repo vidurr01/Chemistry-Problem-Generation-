@@ -1,7 +1,9 @@
 """
 Graph species -> the properties code can compute for them, and claims checked against those values.
 
-    askable("K4[Fe(CN)6]")        {"complex_unpaired": 0, "complex_magnetism": "diamagnetic", ..., "oxidation_state:Fe": 2}
+    known("K4[Fe(CN)6]")          everything code computes
+    askable("K4[Fe(CN)6]")        only what a question may state: known AND approved in knowledge/inorg_approved_facts.json
+                                  {"complex_unpaired": 0, "complex_magnetism": "diamagnetic", ..., "oxidation_state:Fe": 2}
     check_claim(species, "complex_unpaired", "0")   True / False (None: not computable, so not usable)
 
 Species ids are the inorganic graph's (knowledge/reaction_graph_inorg.json). Charges there are written without a
@@ -10,6 +12,8 @@ marker: 'C2O42-' is C2O4 2-, 'Al3+' is Al 3+, but 'NO2-' is NO2 -1 (to_formula_c
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from fractions import Fraction
 
@@ -19,6 +23,8 @@ from core.engine.inorganic import properties as P
 
 # property keys a question may ask about, with how a claim's value is compared
 PROPERTIES = {
+    "lone_pairs": "number",          # only inorg_qfirst._values gives it, from the approved shape
+    "identity": "text",              # only inorg_qfirst._facts gives it: "X is CuCl", where no other fact tells a trap apart
     "shape": "text", "hybridisation": "hybrid", "polarity": "text",
     "bond_order": "number", "mo_magnetism": "text", "mo_unpaired": "number",
     "complex_oxidation_state": "number", "complex_d_electrons": "number", "complex_unpaired": "number",
@@ -31,6 +37,8 @@ PROPERTIES = {
     # "oxidation_state:<El>" for any element of the species
 }
 DESCRIPTIONS = {
+    "lone_pairs": "lone pairs on the central atom",
+    "identity": "what the species is (its formula)",
     "shape": "molecular shape (VSEPR)", "hybridisation": "hybridisation of the central atom",
     "polarity": "polar or non-polar", "bond_order": "MO bond order", "mo_magnetism": "magnetic behaviour (MO)",
     "mo_unpaired": "unpaired electrons (MO)", "complex_oxidation_state": "oxidation state of the metal",
@@ -210,8 +218,78 @@ def _metal_ion(body: str, charge: int) -> dict:
             "metal_ion_spin_only_moment": round((n * (n + 2)) ** 0.5, 2)}
 
 
+# ── Approved facts: closed by default (the author, 2027-01-01) ───────────────
+# Code computes by simple rules that do not hold everywhere (SiO2 as a small molecule), so a computed fact is asked only
+# after someone approved it. {subject: {kind: {"value", "status": approved | pending | rejected, "by", "why"}}}. A fact
+# not in the file, or whose value code now computes differently, is not askable. A wrong or disputed fact found in a review
+# is set to rejected there, with the reason. Kept by tools/inorg_facts.py.
+APPROVED_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                             "knowledge", "inorg_approved_facts.json")
+
+
+def _load_approved(path=APPROVED_PATH) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)["facts"]
+    except (OSError, ValueError, KeyError):
+        return {}                                       # no file: nothing is approved
+
+
+APPROVED = _load_approved()
+
+
+def spin_text(d: int, unpaired: int) -> str:
+    return f"d{d}, {unpaired} unpaired"
+
+
+def mo_text(bond_order: float, unpaired: int) -> str:
+    return f"bond order {bond_order:g}, {unpaired} unpaired"
+
+
+def judgements(sid: str, props: dict) -> dict:
+    """{property key: (subject, kind, value)}: what has to be approved for each property. Keys that rest on one judgement
+    share it: the shape of KClO3's anion is ClO3-'s shape; d electrons, unpaired electrons, magnetism and moment are one
+    spin state."""
+    body, charge = to_formula_charge(sid)
+    me = re.sub(r"\]1([+-])$", r"]\1", _complex_text(sid) or "") or _charged(body, charge)   # [Ag(CN)2]1- = [Ag(CN)2]-
+    anion = me + " (anion)"
+    if any(k.startswith("anion_") for k in props):
+        salt = _salt_parts(body)
+        if salt:
+            anion = _charged(salt[1], salt[2])
+    out = {}
+    for k, v in props.items():
+        subject = anion if k.startswith("anion_") else "NH4^1+" if k.startswith("cation_") else me
+        if k.endswith(("shape", "geometry")):
+            out[k] = (subject, "shape", v)
+        elif k.endswith("hybridisation"):
+            out[k] = (subject, "hybridisation", v)
+        elif k == "complex_oxidation_state" or k.startswith("oxidation_state:"):
+            out[k] = (subject, k.replace("complex_oxidation_state", "oxidation_state"), v)
+        elif k.startswith("mo_") or k == "bond_order":
+            out[k] = (subject, "mo", mo_text(props["bond_order"], props["mo_unpaired"]))
+        elif k.startswith(("complex_", "metal_ion_")):
+            p = "complex" if k.startswith("complex_") else "metal_ion"
+            out[k] = (subject, "spin", spin_text(props[p + "_d_electrons"], props[p + "_unpaired"]))
+        else:
+            out[k] = (subject, k, v)                    # polarity, basicity
+    return out
+
+
+def approved(subject: str, kind: str, value) -> bool:
+    rec = APPROVED.get(subject, {}).get(kind) or {}
+    return rec.get("status") == "approved" and rec.get("value") == value
+
+
 def askable(sid: str) -> dict:
-    """Every property code can compute for the species: {key: value}. Empty if none."""
+    """Every property a question may ask about the species: {key: value}. Empty if none is approved."""
+    props = known(sid)
+    return {k: props[k] for k, j in judgements(sid, props).items() if approved(*j)}
+
+
+def known(sid: str) -> dict:
+    """Every property code can compute for the species. For comparing species (is the checker's Cu2+ our CuSO4?), never for
+    stating a fact in a question: that is askable()."""
     out = {}
     entity = _complex_text(sid)
     if entity:

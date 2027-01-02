@@ -1,9 +1,11 @@
 """The inorganic property functions (core/engine/inorganic/properties.py) against the concept book's own facts
 (knowledge/graph_unmapped_inorg.json) and standard JEE results. Run: python -m unittest tests.test_engine_inorganic"""
 
+import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -76,6 +78,7 @@ class Complexes(unittest.TestCase):
         ("[CuCl4]2-", 2, 9, 1, "tetrahedral", "sp3"), ("[Ni(NH3)6]2+", 2, 8, 2, "octahedral", "sp3d2"),
         ("[Co(en)3]3+", 3, 6, 0, "octahedral", "d2sp3"), ("[Fe(C2O4)3]3-", 3, 5, 5, "octahedral", "sp3d2"),
         ("[Ti(H2O)6]3+", 3, 1, 1, "octahedral", "d2sp3"), ("[Zn(NH3)4]2+", 2, 10, 0, "tetrahedral", "sp3"),
+        ("[NiF6]2-", 4, 6, 0, "octahedral", "d2sp3"),        # low spin though F- is weak: Ni is +4
     ]
 
     def test_complexes(self):
@@ -101,6 +104,18 @@ class Complexes(unittest.TestCase):
             P.complex_info("[Fe(xyz)6]3-")
         with self.assertRaises(EngineError):
             P.complex_info("[Na(H2O)6]+")
+
+
+class ReactionGraph(unittest.TestCase):
+    def test_no_reaction_starts_from_its_product(self):
+        """Fe + H2SO4 was stored as FeSO4·7H2O -> H2SO4: the product must never be one of the reagents."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "knowledge", "reaction_graph_inorg.json"), encoding="utf-8") as f:
+            edges = json.load(f)["edges"]
+        plain = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+        self.assertEqual([e["id"] for e in edges if e["to"] in [r.translate(plain) for r in e["reagents"]]], [])
+        pairs = {(e["from"], e["to"]) for e in edges}
+        self.assertTrue({("Fe", "FeSO4"), ("Cu", "CuSO4")} <= pairs)
 
 
 class Isomers(unittest.TestCase):
@@ -136,7 +151,7 @@ class SpeciesWider(unittest.TestCase):
 
     def a(self, sid):
         from core.engine.inorganic import species as S
-        return S.askable(sid)
+        return S.known(sid)                            # what code computes; askable() also needs approval
 
     def test_oxoacids(self):
         for sid, shape, hyb, basic in (("H2SO4", "tetrahedral", "sp3", 2), ("H3PO4", "tetrahedral", "sp3", 3),
@@ -152,6 +167,62 @@ class SpeciesWider(unittest.TestCase):
     def test_not_oxoacids(self):
         for sid in ("H2SO5", "HCOOH", "H2S2O7"):
             self.assertNotIn("basicity", self.a(sid), sid)
+
+    def test_nothing_is_asked_unless_approved(self):
+        """Closed by default (2027-01-01): a fact is askable only if knowledge/inorg_approved_facts.json approves it
+        with the value code computes now."""
+        from core.engine.inorganic import species as S
+        self.assertEqual(S.known("BBr3")["shape"], "trigonal planar")       # computable, in no approved record
+        self.assertEqual(S.askable("BBr3"), {})
+        self.assertEqual(S.askable("NH3")["shape"], "trigonal pyramidal")   # approved
+        self.assertEqual(S.askable("KClO3")["anion_shape"], "trigonal pyramidal")     # approved as ClO3-'s shape
+        rec = {"NH3": {"shape": {"value": "bent", "status": "approved"}}}   # approved with another value
+        with mock.patch.object(S, "APPROVED", rec):
+            self.assertEqual(S.askable("NH3"), {})
+        for status in ("pending", "rejected"):
+            with mock.patch.object(S, "APPROVED", {"NH3": {"shape": {"value": "trigonal pyramidal", "status": status}}}):
+                self.assertEqual(S.askable("NH3"), {})
+        with mock.patch.object(S, "APPROVED", {}):                          # no file: nothing, never everything
+            self.assertEqual(S.askable("NH3"), {})
+
+    def test_facts_file_is_complete_and_matches_the_code(self):
+        """Every fact code computes has a record, and a changed value would be caught (tools/inorg_facts.py sync)."""
+        import copy
+        from core.engine.inorganic import species as S
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+        import inorg_facts
+        facts = copy.deepcopy(S.APPROVED)
+        self.assertEqual(inorg_facts.sync(facts), ([], []))
+        facts["NH3"]["shape"]["value"] = "bent"
+        self.assertEqual(inorg_facts.sync(facts), ([], [("NH3", "shape")]))
+        self.assertEqual(facts["NH3"]["shape"]["status"], "pending")
+
+    def test_errors_found_while_sorting_stay_rejected(self):
+        from core.engine.inorganic import species as S
+        for sid, k in (("N2O", "polarity"), ("HF", "mo_unpaired"), ("SiO32-", "central_shape"), ("NH4", "shape")):
+            self.assertNotIn(k, S.askable(sid), sid)
+
+    def test_facts_no_question_may_ask(self):
+        """One list for every question type (2027-01-01): most came from audits, live runs or review notes."""
+        from core.engine.inorganic import species as S
+        never = {"Al(OH)3": ("central_shape", "central_hybridisation", "basicity"),     # a solid, six O around Al
+                 "SiO2": ("central_shape", "central_hybridisation"),                    # a network solid, not CO2
+                 "H2S": ("hybridisation",), "PH3": ("hybridisation",),                  # Drago's rule
+                 "SO2": ("basicity",), "CO2": ("basicity",),                            # oxides, not acids
+                 "CuS": ("metal_ion_magnetism", "metal_ion_unpaired", "metal_ion_d_electrons"),
+                 "PbCl2": ("shape", "hybridisation"), "XeF6": ("polarity",)}
+        for sid, keys in never.items():
+            for k in keys:
+                self.assertNotIn(k, S.askable(sid), sid)
+                self.assertIsNone(S.check_claim(sid, k, "x"))
+        # what stays askable about the same species
+        self.assertEqual(S.askable("Al(OH)3"), {"oxidation_state:Al": 3})
+        self.assertEqual(S.askable("H2S")["shape"], "bent")
+        self.assertEqual(S.askable("SO2")["central_shape"], "bent")
+        cu = S.askable("[Cu(NH3)4]SO4")                     # JEE Advanced 2014 P1 Q34; the engine said tetrahedral before
+        self.assertEqual((cu["complex_magnetism"], cu["complex_geometry"], cu["complex_hybridisation"]),
+                         ("paramagnetic", "square planar", "dsp2"))
+        self.assertEqual(S.askable("[Co(H2O)6]3+")["complex_magnetism"], "diamagnetic")   # NTA key, JEE Main 2024
 
     def test_salt_ions(self):
         self.assertEqual(self.a("KClO3")["anion_shape"], "trigonal pyramidal")

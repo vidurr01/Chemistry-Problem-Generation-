@@ -13,9 +13,7 @@ from core.engine.base import EngineError
 from core.engine.facts import Category
 from core.engine.inorganic import properties as P
 
-# JEE coordination entities (the property functions decide spin, geometry and so on). Left out on purpose:
-# [Cu(NH3)4]2+, which JEE treats as square planar (dsp2) although it is d9 (the geometry rule makes only d8
-# square planar), so its key would be wrong.
+# JEE coordination entities (the property functions decide spin, geometry and so on).
 COMPLEXES = (
     "[Fe(CN)6]4-", "[Fe(CN)6]3-", "[FeF6]3-", "[Fe(H2O)6]2+", "[Fe(H2O)6]3+", "[CoF6]3-", "[Co(NH3)6]3+",
     "[Co(en)3]3+", "[Co(H2O)6]3+", "[Cr(NH3)6]3+", "[Cr(H2O)6]3+", "[Mn(CN)6]4-", "[Mn(H2O)6]2+", "[MnCl4]2-",

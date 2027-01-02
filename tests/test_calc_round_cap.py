@@ -34,7 +34,7 @@ class RoundCap(unittest.TestCase):
             return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg, finish_reason="stop")], usage=None)
         client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create)))
         with mock.patch.object(models, "_client", lambda w: client), mock.patch("builtins.print"):
-            out = models._ask_json_with_tools("council", "m", "m", "openrouter", "s", "u", 100, 0.2, {},
+            out = models._ask_json_with_tools("council", "m", "m", "openrouter", "s", "u", {"max_tokens": 100}, 0.2, {},
                                               models.CALC_TOOL, {})
         self.assertEqual(out["answer"], "2")
         self.assertEqual(seen[-1], "none")

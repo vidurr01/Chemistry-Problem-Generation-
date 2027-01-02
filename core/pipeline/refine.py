@@ -4,7 +4,7 @@ ladder step solved a question.
 
     1. the refiner, Jev (TypeSafe's System One decision model, models.JEV_MODEL), reads the
        question, the drawn formulas and how the weakest solver solved it (through the Decisions API
-       of OpenRouter, or of airouter.in once OpenRouter is out of credit), and answers ONE choice
+       of OpenRouter, or of airouter.in when OpenRouter does not work), and answers ONE choice
        question over the CASES below not used yet: its pick, and probabilities over them that sum
        to 1 (classify; Jev returns no text)
     2. code picks the cases (pick): Jev's own pick first, then those at or above PICK_AT, at most
@@ -140,9 +140,9 @@ def _jev_post(state, questions: dict, role: str) -> dict:
                     out = json.loads(r.read().decode("utf-8"))
             break
         except Exception as e:                           # noqa: BLE001
-            if getattr(e, "code", None) == 402 and where == "openrouter" and models.openrouter_out() \
-                    and models.router(models.JEV_MODEL) == "airouter":
-                return _jev_post(state, questions, role)  # OpenRouter out of credit: the same call on airouter
+            if where == "openrouter" and (getattr(e, "code", None) not in TRANSIENT_STATUS | {None} or attempt == 3) \
+                    and models.moves_to_airouter(models.JEV_MODEL, e):
+                return _jev_post(state, questions, role)  # OpenRouter does not work: the same call on airouter
             body_text = ""
             try:                                         # the router's own reason (a wrong model name ...)
                 body_text = e.read().decode("utf-8", "replace")[:300]

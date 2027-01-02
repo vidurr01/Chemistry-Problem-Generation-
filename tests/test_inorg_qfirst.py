@@ -30,12 +30,55 @@ def _cand_with(sid_pred):
     for _ in range(3000):
         c = IQ.draw(ad, rng)
         hits = [s for s in c["_props"] if sid_pred(s, c["_props"][s])]
-        if hits:
-            return c, hits[0]
+        ends = {t["right"] for t in c["_traps"]}                # one trapped product, which the tests' claims are about
+        if len(ends) == 1 and ends <= set(hits) and sum(IQ.n_facts(p) for p in c["_props"].values()) >= 4 and any(
+                k.startswith("oxidation_state:") for t in c["_traps"] for k in t["changes"]):
+            return c, next(iter(ends))
     raise AssertionError("no such chain")
 
 
 class Draw(unittest.TestCase):
+    def test_an_official_jee_key_outranks_a_checker_that_falls_into_the_trap(self):
+        G = IQ._graph(_adapter())["edges"]
+        say = lambda f, q: lambda *a, **k: {"products": [{"n": 1, "formula": f, "charge": q}]}
+        jee, other = G["[HXeO4]-_to_[XeO6]4-_hxeo"], G["S_to_SO2_s"]
+        for edge, formula, charge, refused in ((jee, "XeO4", -2, False), (jee, "XeO3", 0, True), (other, "SO3", 0, True)):
+            with mock.patch.object(models, "ask_json", say(formula, charge)):
+                self.assertEqual(bool(IQ.check_products({"_path": [edge]})), refused, formula)
+
+    def test_two_easy_traps_are_worth_one_hard_one(self):
+        """The author, 2027-01-02. An easy trap never stands alone: a second reaction, or an exception, comes with it."""
+        adapter = SimpleNamespace(config=dict(CFG), subject="inorganic")
+        pairs = alone = 0
+        for seed in range(120):
+            c = IQ.draw(adapter, random.Random(seed))
+            ends = {}
+            for t in c["_traps"]:
+                ends[t["right"]] = ends.get(t["right"], False) or t["hard"]
+            self.assertEqual(c["_weight"], sum(1 if hard else 0.5 for hard in ends.values()))
+            if c["_weight"] < IQ.MIN_WEIGHT:                  # no related second reaction: it has room for an exception
+                alone += 1
+                self.assertGreaterEqual(sum(IQ.n_facts(p) for p in c["_props"].values()), IQ.STATEMENT_FACTS)
+            pairs += not any(ends.values()) and len(ends) == 2
+        self.assertTrue(pairs)
+        self.assertLess(alone, 30)
+        with mock.patch.object(models, "ask_json", lambda *a, **k: {"system": "s", "hidden": {}, "format": "identify"}):
+            easy = {**c, "_weight": 0.5, "_exceptions": ["E040"], "_props": {"X": {f"oxidation_state:{x}": 1 for x in ("Cu", "N", "S", "P")}}}
+            self.assertEqual(IQ.design_question("x", easy)["format"], "msq")
+
+    def test_a_used_trap_comes_back_less(self):
+        """Problem 12: a trap came back with another chain around it."""
+        from core.pipeline import inorg_linked as L
+        adapter = SimpleNamespace(config=dict(CFG), subject="inorganic")
+        rng, tried, seen = random.Random(1), [], []
+        for _ in range(25):
+            c = IQ.draw(adapter, rng, tried=tried)
+            tried.append(tuple(c["edges"]))
+            seen += {t["right"] for t in c["_traps"]}
+        self.assertLessEqual(max(seen.count(x) for x in seen), 3)
+        key = next(iter(L.TRAPS_OF))
+        self.assertEqual(set(IQ.trap_uses(adapter, [key])), {t["right"] for t in L.TRAPS_OF[key]})      # linked ones count too
+
     def test_blocked_edges_never_drawn(self):
         """Wrong and condition-dependent edges (graph audit of 2026-11-24) are gone for both paths."""
         blocked = IQ.blocked_edges()
@@ -49,11 +92,225 @@ class Draw(unittest.TestCase):
         ad, rng = _adapter(), random.Random(1)
         for _ in range(30):
             c = IQ.draw(ad, rng)
-            self.assertTrue(IQ.CHAIN_MIN <= len(c["_path"]) <= IQ.CHAIN_MAX)
-            for a, b in zip(c["_path"], c["_path"][1:]):
-                self.assertEqual(a["to"], b["from"])              # one connected sequence
+            sequences = c["description"].split(" | ")
+            for s in sequences:
+                self.assertTrue(IQ.CHAIN_MIN <= s.count(" → ") <= IQ.CHAIN_MAX)
+            self.assertEqual(sum(a["to"] != b["from"] for a, b in zip(c["_path"], c["_path"][1:])), len(sequences) - 1)
+            self.assertEqual(len(c["nodes"]), len(set(c["nodes"])))    # a species of one sequence would give another away
             self.assertTrue(c["_props"])                           # something code can compute
             self.assertTrue(all(p for p in c["_props"].values()))
+
+    def test_two_product_reactions_are_never_drawn(self):
+        """XeF4 + H2O gives Xe and XeO3, so "the product containing Xe" has two answers (the stage-by-stage check of 2027-01-01)."""
+        ad, rng = _adapter(), random.Random(2)
+        for _ in range(400):
+            c = IQ.draw(ad, rng)
+            self.assertFalse([e["id"] for e in c["_path"] if e["others"]], c["description"])
+
+    def test_single_reactions_count_and_the_trap_is_in_the_last_step(self):
+        """Of 75 real inorganic questions 12 use a chain of two or more reactions; and a trap in the middle of a chain is given
+        away by the next step ("X over Pt with O2")."""
+        ad, rng, sizes = _adapter(), random.Random(8), set()
+        for _ in range(300):
+            c = IQ.draw(ad, rng)
+            sizes |= {s.count(" → ") for s in c["description"].split(" | ")}
+            self.assertEqual({t["right"] for t in c["_traps"]}, {s.split(" → ")[-1] for s in c["description"].split(" | ")})
+        self.assertIn(1, sizes)
+        self.assertTrue(sizes & {2, 3, 4})
+
+    def test_the_approved_traps_are_used(self):
+        """docs/inorg_traps_to_review.md: confirmed by a trusted source (JEE and NCERT first), which is saved with each."""
+        from core.pipeline import inorg_products as IP
+        found = {(t["right"], t["wrong"]) for _p, _n, ts in IQ._chains(_adapter()) for t in ts}
+        for pair in (("H2SO4", "SO2"), ("H3PO3", "H3PO4"), ("NaNO2", "NO2"), ("SnCl2", "SnCl4"), ("FeCl2", "FeCl3"),
+                     ("CO", "CO2"), ("Fe2O3", "FeO"), ("H2SO4", "H2SO3"), ("K2MnO4", "MnO2")):
+            self.assertIn(pair, found)
+        new = [v for v in IP._load_variants()["naive_for_graph_edges"].values() if "source" in v]
+        self.assertEqual(len(new), 13)                                                # PCl3 is in the graph twice
+        # kept out by the reviewer, 2026-11-26, for its open conditions; back with exact ones (fix_cu2s_roast)
+        self.assertNotIn("Cu2S_to_Cu2O_cus", IQ._traps(ad) if "ad" in locals() else IQ._traps(_adapter()))
+
+    def test_jee_advanced_traps_are_connected(self):
+        """Problem 8 (2027-01-02): 32 rules from real papers were used by lists and statements only, not by reactions."""
+        from core.pipeline import inorg_products as IP
+        ad = _adapter()
+        ends = {p[-1]["id"]: ts for p, _n, ts in IQ._chains(ad)}
+        from core.pipeline import inorg_linked as L
+        steps = {(s["from"], s["to"]) for s in L.STEPS.values() if "wrong" in s}
+        linked = {i for i, e in IQ._graph(ad)["edges"].items() if (e["from"], e["to"]) in steps}      # where no fact tells the two products apart
+        self.assertEqual(IP.hard_traps() - set(ends) - linked, set())
+        self.assertTrue(all(t["hard"] for i in IP.hard_traps() & set(ends) for t in ends[i]))
+        found = {(t["right"], t["wrong"]): t["hard"] for ts in ends.values() for t in ts}
+        for pair in (("CuI", "CuI2"), ("N2O5", "NO2"), ("XeF6", "XeOF2")):
+            self.assertTrue(found[pair], pair)
+        for pair in (("HBrO3", "HBrO4"), ("KIO3", "I2"), ("PCl3", "PCl5")):
+            self.assertFalse(found[pair], pair)                         # 31 to 36 % of students got their questions right: not hard
+        self.assertFalse(found[("Fe2O3", "FeO")])                       # kept, as an easy one
+        self.assertTrue(all(r["source"].startswith(("JEE Advanced 20", "JEE Main 20", "concept book")) for r in IP.trap_reactions()))
+
+    def test_hard_traps_come_more_often_and_easy_ones_stay(self):
+        """The author, 2027-01-02: keep every easy trap, with less weight."""
+        import collections
+        ad, rng, got, sizes = _adapter(), random.Random(9), collections.Counter(), set()
+        every = {(t["right"], t["wrong"], t["hard"]) for _p, _n, ts in IQ._chains(ad) for t in ts}
+        for n in range(3000):                       # 45 hard traps since 2027-01-02, one of them in 1 of 600 draws: until each has come
+            if n >= 900 and not {t for t in every if t[2]} - set(got):
+                break
+            c = IQ.draw(ad, rng)
+            sizes.add(c["description"].count(" | ") + 1)
+            got.update({(t["right"], t["wrong"], t["hard"]) for t in c["_traps"]})
+        self.assertEqual(sizes, {1, 2, 3})
+        self.assertGreater(len(got), 0.65 * len(every))                  # those that only the formula shows are rare (PLAIN_CHANCE)
+        self.assertEqual({t for t in every if t[2]} - set(got), set())
+        mean = lambda hard: sum(n for (*_, h), n in got.items() if h == hard) / sum(h == hard for *_, h in every)
+        self.assertGreater(mean(True), 1.2 * mean(False))
+
+    def test_more_traps_are_preferred_and_their_reactions_belong_together(self):
+        """The author, 2027-01-02: the traps add up to at least one hard one, and more are preferred."""
+        import collections
+        ad, rng, sizes = _adapter(), random.Random(12), collections.Counter()
+        for _ in range(300):
+            c = IQ.draw(ad, rng)
+            last = [e for e, nxt in zip(c["_path"], [*c["_path"][1:], None]) if nxt is None or nxt["from"] != e["to"]]
+            sizes[len(last)] += 1
+            for e in last if len(last) > 1 else ():
+                self.assertTrue(any(IQ._theme(e) & IQ._theme(o) or e["chapter"] == o["chapter"] for o in last if o is not e), c["description"])
+        self.assertGreater(sizes[3], sizes[1])
+        self.assertGreater(sizes[2] + sizes[3], 200)
+
+    def test_every_trap_decides_a_statement(self):
+        ad = _adapter()
+        c = next(c for c in (IQ.draw(ad, random.Random(n)) for n in range(50)) if len({t["right"] for t in c["_traps"]}) == 2)
+        one, two = list(dict.fromkeys(t["right"] for t in c["_traps"]))
+        k = next(iter(c["_traps"][0]["changes"]))
+        rows = [{"text": "t", "species": one, "property": k, "value": "x"}] * 4
+        probs = IQ.evaluate(c, {"stem": "s", "format": "msq", "labels": {}, "options": rows})[1]
+        self.assertTrue(any(f"no statement turns on the trapped product {two}" in p for p in probs))
+        self.assertFalse(any(f"no statement turns on the trapped product {one}" in p for p in probs))
+
+    def test_two_traps_meet_only_once(self):
+        ad, rng = _adapter(), random.Random(3)
+        first = next(c for c in (IQ.draw(ad, rng) for _ in range(50)) if " | " in c["description"])
+        ends = {t["right"] for t in first["_traps"]}
+        for _ in range(200):
+            again = IQ.draw(ad, rng, tried=[first["edges"]])
+            self.assertLessEqual(len({e["id"] for e in again["_path"] if e["to"] in ends and e["id"] in first["edges"]}), 1)
+
+    def test_few_facts_means_asking_for_the_product(self):
+        """NaNO3 -> NaNO2 has one fact: four statements about it would be one fact four times."""
+        ad, rng, seen = _adapter(), random.Random(5), []
+        path, nodes, traps = next(c for c in IQ._chains(ad) if c[1] == ["NaNO3", "NaNO2"])
+        few = {"_path": path, "nodes": nodes, "_traps": traps, "_props": {"NaNO2": S.askable("NaNO2")}}
+        many = IQ.draw(ad, rng)
+
+        def ask(role, model, system, user, **k):
+            seen.append(user)
+            return {"system": "s", "hidden": {"X": few["nodes"][-1]}, "format": "msq"}
+        with mock.patch.object(models, "ask_json", ask):
+            self.assertEqual(IQ.design_question("Inorganic Chemistry", few)["format"], "identify")
+            self.assertEqual(IQ.design_question("Inorganic Chemistry", many)["format"], "msq")
+        self.assertIn('The format must be "identify"', seen[0])
+        self.assertNotIn('The format must be "identify"', seen[1])
+
+        def q(*species):
+            return {"stem": "NaNO₃ is heated to 500 °C to give a solid X. X is", "format": "identify", "labels": {"X": "NaNO2"}, "asked_label": "X",
+                    "options": [{"text": s, "species": s} for s in species]}
+        res, probs = IQ.evaluate(few, q("NO2", "NaNO2", "Na2O", "NaN3"))
+        self.assertEqual((probs, res.answer), ([], "B"))
+        _, probs = IQ.evaluate(few, q("Na3N", "NaNO2", "Na2O", "NaN3"))               # the trap is not offered
+        self.assertTrue(any("NO2" in p and "option" in p for p in probs))
+
+    def test_facts_that_follow_from_one_number_count_once(self):
+        metal = {"metal_ion_d_electrons": 5, "metal_ion_unpaired": 5, "metal_ion_magnetism": "paramagnetic",
+                 "metal_ion_spin_only_moment": 5.92}
+        self.assertEqual(IQ.n_facts(metal), 1)
+        self.assertEqual(IQ.n_facts({**metal, "oxidation_state:Mn": 2}), 2)
+        self.assertEqual(IQ.n_facts({"bond_order": 2.5, "mo_unpaired": 1, "mo_magnetism": "paramagnetic"}), 2)
+        self.assertEqual(IQ.n_facts({"shape": "bent", "polarity": "polar"}), 2)
+
+    def test_every_chain_has_a_trap_that_changes_an_answer(self):
+        """S -> SO2 -> H2SO4 had seven facts and nothing to fall for (the author, 2027-01-01)."""
+        ad, rng, seen = _adapter(), random.Random(4), set()
+        for _ in range(400):
+            c = IQ.draw(ad, rng)
+            self.assertTrue(c["_traps"], c["description"])
+            for t in c["_traps"]:
+                seen.add((t["right"], t["wrong"]))
+                self.assertIn(t["right"], c["nodes"][1:])
+                for k, (right, wrong) in t["changes"].items():
+                    self.assertNotEqual(right, wrong)
+                    self.assertEqual(right, c["_props"][t["right"]][k])          # what is asked: approved facts only
+                    self.assertEqual(wrong, {**IQ._element_zero(t["wrong"]), **S.known(t["wrong"]), "identity": t["wrong"]}[k])
+        self.assertIn(("NO", "N2"), {(t["right"], t["wrong"]) for _p, _n, ts in IQ._chains(ad) for t in ts})
+
+    def test_no_trap_crowds_out_the_others(self):
+        """NO, not N2, fits into more chains than any other trap; it was the only trap in 27 % of picks (2027-01-01)."""
+        ad, rng, n = _adapter(), random.Random(6), 600
+        got = [{(t["right"], t["wrong"]) for t in IQ.draw(ad, rng)["_traps"]} for _ in range(n)]
+        kinds = set().union(*got)
+        self.assertGreaterEqual(len(kinds), 45)
+        self.assertLess(sum(("NO", "N2") in g for g in got) / n, 0.15)
+        self.assertLess(max(sum(k in g for g in got) for k in kinds) / n, 0.15)
+        used = []
+        for _ in range(60):
+            c = IQ.draw(ad, rng, tried=used)
+            self.assertNotIn(tuple(c["edges"]), used)
+            used.append(tuple(c["edges"]))
+        self.assertIsNone(IQ.draw(ad, rng, bad=set(IQ._graph(ad)["edges"])))
+
+    def test_the_designer_is_told_the_trap(self):
+        ad, rng, seen = _adapter(), random.Random(4), []
+        c = next(c for c in (IQ.draw(ad, rng) for _ in range(900)) if any((t["right"], t["wrong"]) == ("NO", "N2") for t in c["_traps"]))
+        with mock.patch.object(models, "ask_json", lambda role, model, system, user, **k: seen.append(user) or {"impossible": "x"}):
+            IQ.design_question("Inorganic Chemistry", c)
+        self.assertIn("N2 instead of NO", seen[0])
+        self.assertIn("paramagnetic, not diamagnetic", seen[0])
+
+    def test_designer_and_writer_get_the_same_rules(self):
+        """The writer copied "excess oxygen" from the design and wrote "bond order 2.5" next to "diamagnetic" (2027-01-01)."""
+        c, seen = IQ.draw(_adapter(), random.Random(4)), []
+
+        def ask(role, model, system, user, **k):
+            seen.append(user)
+            return {"impossible": "x"} if role == "designer" else {"stem": "s", "format": "msq", "options": []}
+        with mock.patch.object(models, "ask_json", ask):
+            IQ.design_question("Inorganic Chemistry", c)
+            IQ.write_question("Inorganic Chemistry", c, {"format": "msq"})
+        for prompt in seen:
+            self.assertIn("must fit the tempting wrong product too", prompt)      # no "gaseous X", no "Y + NO2 gives a blue liquid"
+            self.assertIn("Add no condition", prompt)
+            self.assertIn("may contradict or follow from each other", prompt)
+            self.assertNotIn("blue liquid", prompt)                               # an example from a chain we draw hands over the answer
+
+    def test_other_products_are_read_from_the_source(self):
+        """The graph kept one product of each reaction; the concept book has them all. Code finds every reaction on the
+        hand-made list by itself, and others the list missed."""
+        from core.pipeline import inorg_products as IP
+        edges = IQ._graph(_adapter())["edges"]
+        for i in IP._load_variants()["two_products_contain_the_element"]:
+            if i != "_about":
+                self.assertTrue(edges[i]["others"], i)
+        self.assertEqual(edges["XeF4_to_Xe_xef"]["others"], ["XeO3"])
+        self.assertEqual(edges["KClO3_to_KClO4_kclo"]["others"], ["KCl"])
+        self.assertEqual(edges["CH4_to_CO_ch"]["others"], ["CO2"])                      # "(or CO2 + 4H2)"
+        for i in ("CaSO4·½H2O_to_CaSO4·2H2O_casoho", "ZnSO4_to_ZnCO3·3Zn(OH)2_znso",   # the same compound
+                  "Cr3+_to_CrO42-_hoalkaline",                                         # "(confirmatory for Cr3+)"
+                  "Br2_to_Br-_br"):                                                    # BrO3- belongs to Br2 + OH-, not + I-
+            self.assertEqual(edges[i]["others"], [], i)
+
+    def test_luna_names_the_products_the_source_leaves_out(self):
+        """"2Ag + gluconic acid" and the like: there the checker's own list of products decides."""
+        edges = IQ._graph(_adapter())["edges"]
+        ag2s, pcl = edges["Ag2S_to_[Ag(CN)2]-_ags"], edges["Ca3P2_to_PH3_cap"]
+        self.assertEqual((ag2s["source_complete"], pcl["source_complete"]), (False, True))
+
+        def check(e, formula, charge, others):
+            reply = {"products": [{"n": 1, "formula": formula, "charge": charge, "others": others}]}
+            with mock.patch.object(models, "ask_json", lambda *a, **k: reply):
+                return IQ.check_products({"_path": [e]})
+        self.assertEqual(check(ag2s, "[Ag(CN)2]", -1, ["Na2S", "[Ag(CN)2]-"]), [])
+        self.assertIn("AgCN", check(ag2s, "[Ag(CN)2]", -1, ["AgCN"])[0]["checker"])
+        self.assertEqual(check(pcl, "PH3", 0, ["Ca3(PO4)2"]), [])                       # the source is complete: it decides
 
     def test_graph_charges(self):
         self.assertEqual(S.to_formula_charge("C2O42-"), ("C2O4", -2))
@@ -87,8 +344,9 @@ class Evaluate(unittest.TestCase):
     def test_count_and_rules(self):
         t = {"text": "t", "species": "X", "property": self.prop, "value": self.val}
         f = {"text": "f", "species": "X", "property": self.prop, "value": self.val + 3}
-        res, probs = IQ.evaluate(self.c, self._q("count", [t, f, t, f, f]))
+        res, probs = IQ.evaluate(self.c, self._q("count", [t, f, t, f, f, f]))
         self.assertEqual((probs, res.answer, res.kind), ([], 2, "count"))
+        self.assertTrue(IQ.evaluate(self.c, self._q("count", [t, f, t, f, f]))[1])          # six to eight items (2027-01-02)
         _, probs = IQ.evaluate(self.c, self._q("msq", [t, t, t, t]))                      # all true: rejected
         self.assertTrue(any("1 to 3 true" in p for p in probs))
         bad = dict(t, property="shape_of_the_moon")
@@ -112,7 +370,7 @@ class EndToEnd(unittest.TestCase):
         self.cand, self.sid = _cand_with(lambda s, p: any(k.startswith("oxidation_state:") for k in p))
         self.prop = next(k for k in self.cand["_props"][self.sid] if k.startswith("oxidation_state:"))
         self.val = self.cand["_props"][self.sid][self.prop]
-        self.shares = {k: getattr(IQ, k) for k in ("SYSTEM_SHARE", "PRODUCTS_SHARE", "LIST_SHARE")}
+        self.shares = {k: getattr(IQ, k) for k in ("SYSTEM_SHARE", "PRODUCTS_SHARE", "LIST_SHARE", "LINKED_SHARE")}
         self.p = [mock.patch.object(entry, "get_subject_config", lambda s: self.cfg),
                   mock.patch.object(models, "key_is_set", lambda *a: True),
                   mock.patch.object(dedup, "STORE", __import__("pathlib").Path(self.tmp, "seen.json")),
@@ -123,8 +381,14 @@ class EndToEnd(unittest.TestCase):
                   mock.patch("core.pipeline.qf_design.design_problems", lambda d, *a, **k: None),
                   mock.patch("core.pipeline.qf_checks._level_floor", lambda *a, **k: None),
                   mock.patch.object(IQ, "draw", lambda *a, **k: dict(self.cand)),
+                  mock.patch("core.pipeline.question_review.problems", lambda *a, **k: []),   # no paid reviewer
                   mock.patch.object(IQ, "LIST_SHARE", 0),                  # the reaction-chain path
                   mock.patch.object(IQ, "PRODUCTS_SHARE", 0),
+                  mock.patch.object(IQ, "LINKED_SHARE", 0),
+                  mock.patch.object(IQ, "shuffle", lambda q: q),           # the scripted ladder answers by letter
+                  mock.patch.object(IQ, "GEMINI_PICKS", False),            # tests/test_inorg_pick.py
+                  mock.patch("core.pipeline.inorg_exceptions.SHARE", 0),           # they have their own tests
+                  mock.patch("core.pipeline.inorg_exceptions.COUNT_SHARE", 0),
                   mock.patch.object(IQ, "SYSTEM_SHARE", 0)]
         for x in self.p:
             x.start()
@@ -180,9 +444,87 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(r["options"]), 4)
         self.assertIn("(A) opt0", r["question"])
 
+    def _run(self, fake):
+        with mock.patch.object(models, "ask_json", fake), \
+                mock.patch.object(sys, "argv", ["run_groundup_final.py", "--subject", "inorganic", "--seed", "1"]):
+            return self.entry.main()
+
+    def _park(self):
+        """A run whose ladder calls fail; the parked question."""
+        def down(role, *a, **kw):
+            if role == "council":
+                raise RuntimeError("the network is down")
+            return self.fake(role, *a, **kw)
+        self.assertEqual(self._run(down), self.entry.EXIT_COUNCIL_FAILED)
+        with open(self.cfg["pending_file"], encoding="utf-8") as f:
+            return json.load(f)[0]
+
+    def _judge_again(self, item, granite_right):
+        """The next run, with the ladder working: (exit code, roles called)."""
+        roles = []
+
+        def up(role, model, *a, **kw):
+            roles.append(role)
+            if role != "council":
+                return self.fake(role, model, *a, **kw)
+            bottom = model == models.LADDER[0][1]
+            key = str(item["result"]["answer"])
+            wrong = "99" if key.replace(".", "").isdigit() else "D" if key != "D" else "C"
+            ans = key if granite_right or not bottom else wrong
+            return {"working": "w", "answer": ans, "final_answer": ans}
+        with mock.patch.object(IQ, "MAX_DRAWS", 0):            # only the parked question
+            return self._run(up), roles
+
+    def test_a_question_parked_by_a_failed_ladder_call_is_judged_on_the_next_run(self):
+        for only in ("", "list", "statements"):
+            with self.subTest(only or "reactions"), mock.patch.dict(os.environ, {"INORG_ONLY": only}):
+                for f in (self.cfg["output_file"], self.cfg["pending_file"], str(dedup.STORE)):
+                    if os.path.exists(f):
+                        os.remove(f)
+                item = self._park()
+                code, roles = self._judge_again(item, granite_right=False)
+                self.assertEqual(code, 0)
+                self.assertFalse({"designer", "step_checker"} & set(roles))     # nothing is made again
+                with open(self.cfg["output_file"], encoding="utf-8") as f:
+                    (rec,) = json.load(f)
+                self.assertEqual((rec["question"], rec["answer"]), (item["stem"], item["result"]["answer"]))
+                self.assertEqual(len(rec["options"]), len(item["values"]["options"]))
+                self.assertIn('"bottom_tries": "0/4"', json.dumps(rec["blackboard"]))   # the inorganic ladder rules
+                self.assertTrue(dedup.duplicate_of(item["sig"]))                 # not accepted a second time
+                with open(self.cfg["pending_file"], encoding="utf-8") as f:
+                    self.assertEqual(json.load(f), [])
+
+    def test_a_code_made_question_close_to_a_real_one_is_thrown_away(self):
+        """No JEE question again, nor one with other numbers (the author, 2027-01-02): these kinds have no writer or reviewer."""
+        for only in ("list", "statements"):
+            with mock.patch.dict(os.environ, {"INORG_ONLY": only}), mock.patch.object(models, "ask_json") as ask, \
+                    mock.patch("core.pipeline.question_review.nearest_real", lambda stem: [("2022P1_Chem_Q5", "text")]):
+                self._run(ask)
+            ask.assert_not_called()                                               # before anything is paid for
+            self.assertFalse(os.path.exists(self.cfg["output_file"]))
+
+    def test_a_question_no_model_solves_is_held_not_accepted(self):
+        """A wrong key looks exactly like a very hard question (organic has held these since 2026-11-24)."""
+        def nobody(role, *a, **kw):
+            if role == "council":
+                return {"working": "w", "answer": "B", "final_answer": "B"}        # the key is A
+            return self.fake(role, *a, **kw)
+        with mock.patch.object(IQ, "MAX_DRAWS", 1), mock.patch("core.pipeline.stages.solve_with_hint") as hint:
+            self._run(nobody)
+        self.assertFalse(os.path.exists(self.cfg["output_file"]))
+        (held,) = queues.load("unconfirmed_key", "inorganic")
+        self.assertEqual((held["engine_answer"], {m["answer"] for m in held["members"]}), ("A", {"B"}))
+        hint.assert_not_called()                                                  # no paid hints for it
+
+    def test_a_parked_question_that_granite_solves_is_still_too_easy(self):
+        self._judge_again(self._park(), granite_right=True)
+        self.assertFalse(os.path.exists(self.cfg["output_file"]))
+        self.assertFalse(os.path.exists(self.entry.on_hold_file(self.cfg)))
+
     def test_by_default_every_question_is_written_by_the_models(self):
         self.assertEqual((self.shares["SYSTEM_SHARE"], self.shares["PRODUCTS_SHARE"], self.shares["LIST_SHARE"]),
                          (0, 0, 0))
+        self.assertTrue(0 < self.shares["LINKED_SHARE"] < 1)           # also designed and written by the models, and on
 
     def test_an_unconfirmed_product_stops_before_the_design(self):
         roles = []
@@ -231,6 +573,29 @@ class EndToEnd(unittest.TestCase):
             r = json.load(f)[0]
         self.assertEqual(int(r["answer"]), want)
         self.assertIn("the total number of", r["question"])
+
+    def test_statement_question_end_to_end(self):
+        """INORG_ONLY=statements: four statements from the trap rules, keyed by code, judged by the ladder, saved."""
+        from core.pipeline import inorg_statements as ST
+        cand = ST.draw(random.Random(2))
+        want = ST.question(cand)[1].answer
+
+        def fake(role, model, system, user, **kw):
+            if role in ("designer", "generator") and "Write ONE" in user:
+                raise AssertionError("a statement question needs no designer or writer")
+            if role == "council":
+                a = ("A" if want != "A" else "B") if model in (models.LADDER[0][1], models.LADDER[1][1]) else want
+                return {"working": "w", "answer": a, "final_answer": a}
+            return self.fake(role, model, system, user, **kw)
+        with mock.patch.dict(os.environ, {"INORG_ONLY": "statements"}), \
+                mock.patch.object(ST, "draw", lambda *a, **k: dict(cand)), mock.patch.object(models, "ask_json", fake), \
+                mock.patch.object(sys, "argv", ["run_groundup_final.py", "--subject", "inorganic", "--seed", "1"]):
+            self.assertEqual(self.entry.main(), 0)
+        with open(self.cfg["output_file"], encoding="utf-8") as f:
+            r = json.load(f)[0]
+        self.assertEqual(r["answer"], want)
+        self.assertIn("(D) " + cand["_statements"][3]["text"], r["question"])
+        self.assertEqual(IQ.used_statements(mock.Mock(config=self.cfg)), {s["id"]: 1 for s in cand["_statements"]})
 
     def _system_run(self, glm_solves, bottom_solves=False):
         from core.pipeline import inorg_system as SY

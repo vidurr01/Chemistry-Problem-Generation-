@@ -1114,10 +1114,35 @@ def evaluate(code: str, txs, timeout: float = TIMEOUT_S, any_step: bool = False,
     probs = check_code(code, _allowed(txs, any_step))
     if probs:
         return {"ok": False, "error": "; ".join(probs)}
+    return _in_process(_worker, (code, list(txs), any_step), (dict(preset or {}), tuple(exempt)), timeout)
+
+
+def rounding_spread(code: str, preset: dict, answer: float) -> dict:
+    """{"ok", "spread", "name"}: how far (as a fraction) the answer moves when one stated value moves within its third
+    significant figure, and which value does it. The program has already passed check_code."""
+    return _in_process(_spread_worker, (clean_code(code), dict(preset), answer), (), TIMEOUT_S)
+
+
+def _spread_worker(code, preset, answer, q):
+    worst = (0.0, "")
+    for name, v in preset.items():
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not v:
+            continue
+        half = 0.5 * 10 ** (math.floor(math.log10(abs(v))) - 2)
+        for moved in (v - half, v + half):
+            try:
+                a = _evaluate(code, [], True, {**preset, name: moved}, ())["answer"]
+                worst = max(worst, (abs(a / answer - 1), name))
+            except Exception:                               # noqa: BLE001 - a moved value with no answer says nothing
+                continue
+    q.put({"ok": True, "spread": worst[0], "name": worst[1]})
+
+
+def _in_process(worker, before, after, timeout) -> dict:
+    """worker(*before, queue, *after) in its own process: what it puts on the queue, or {"ok": False} when too slow."""
     ctx = mp.get_context("spawn")
     q = ctx.Queue()
-    p = ctx.Process(target=_worker, args=(code, list(txs), any_step, q, dict(preset or {}), tuple(exempt)),
-                    daemon=True)
+    p = ctx.Process(target=worker, args=(*before, q, *after), daemon=True)
     p.start()
     try:
         out = q.get(timeout=timeout)

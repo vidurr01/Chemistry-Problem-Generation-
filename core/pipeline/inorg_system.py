@@ -101,21 +101,14 @@ def _metal(sid):
 
 
 def facts(sid) -> list:
-    """[(family, key, value, element)] a statement may be about; the audit's exclusions applied."""
+    """[(family, key, value, element)] a statement may be about."""
     props = S.askable(sid)
-    base = sid.split("·")[0]
     out = []
     for key, value in props.items():
         fam = FAMILY.get(key)
         if fam is None:
             continue
         el = IP.focus(sid, key) if fam in ("geometry", "hybrid", "magnetism") else _metal(sid)
-        if fam in ("geometry", "hybrid") and (el in IP.METAL_CENTRES or base in IP.NO_SHAPE):
-            continue
-        if fam == "hybrid" and base in IL.NO_HYBRID:
-            continue
-        if fam == "basicity" and not value:          # CO2 "basicity 0": not an acid, nothing to ask
-            continue
         if fam in ("geometry", "hybrid") and not el:
             continue
         out.append((fam, key, value, el))

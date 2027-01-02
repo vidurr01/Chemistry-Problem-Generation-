@@ -218,15 +218,15 @@ class PipelineOffline(_Env, unittest.TestCase):
         self.assertFalse(by[models.LADDER[1][0]]["slip_confirmed"])     # 0.05*22.4 ≠ 2.24
         self.assertEqual(len(r["hint_tests"]), 2)
 
-    def test_no_step_solves_is_frontier(self):
+    def test_no_step_solves_is_held_for_review(self):
         slugs = [s for _, s in models.LADDER]
         fake = FakeModels(
             council_answers={s: "2.45" for s in slugs},
             hint_answers={s: "2.24" for s in slugs},
             verdicts={"2.24": {"verdict": "correct"}})
         self.assertEqual(self._run(fake), 0)
-        r = self._records()[0]
-        self.assertEqual((r["difficulty_label"], r["ladder_first_solver"], r["council_n_solved"]), ("hard_advanced", None, 0))
+        self.assertEqual(self._records(), [])              # until 2027-01-02 it was accepted as hard_advanced
+        self.assertTrue(queues.load("unconfirmed_key", "physical"))
 
     def test_council_failure_parks_then_recheck_accepts(self):
         slugs = [s for _, s in models.LADDER]

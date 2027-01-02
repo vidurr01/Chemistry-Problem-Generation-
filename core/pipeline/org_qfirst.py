@@ -29,7 +29,7 @@ from core.engine.organic import props as OP
 from core.engine.organic import rules as R
 from core.engine.organic.labels import REAGENT_LABEL
 from core.engine.organic.mol import canon
-from core.pipeline import queues
+from core.pipeline import question_review, queues
 from core.llm import CutOffError
 
 MAX_DRAWS = 6
@@ -41,7 +41,7 @@ MAX_BRANCHES = 2
 LETTERS = "ABCD"
 LABELS = "PQRSTUVWXYZ"
 FORMATS = ("msq", "mcq_correct", "count", "integer")
-CLAIM_RETRIES = 1
+CLAIM_RETRIES = 2        # claims code cannot read, or a fault the question review found: sent back with the exact fix
 # Hardness by code (the author, 2026-11-24): live run 6's options were one-step checks that no selectivity step
 # decided. A "hinge" statement is true for the right structure and false for a tempting wrong one (or the reverse):
 # a scheme needs at least MIN_HINGE such facts to be drawn, and a question at least MIN_HINGE such statements.
@@ -953,6 +953,7 @@ def run(adapter, coverage, bb, log, chapter=None, rng=None) -> dict:
                     target = amount_target(cand)
                 q["format"], q["_amount_target"] = "amount", target[0] if target else None
             result, probs = evaluate(cand, q)
+            probs = probs or question_review.problems(full_stem(cand, q, result), result.trace)
             bb.note("question", attempt=attempt + 1, **{k: q.get(k) for k in ("lead", "ask", "format", "claims")})
             if probs:
                 bb.note("question_rejected", attempt=attempt + 1, problems=probs)

@@ -550,6 +550,15 @@ def _judge(adapter, cand, plan, values, result, stem, bb, log) -> dict:
         return {"decision": "too_easy", "graded": graded, "n_correct": n_correct, "n_solved": n_solved,
                 "skipped": skipped, "first_solver": first_solver,
                 "reason": f"bottom_failure_{bottom_fail['failure_label']}"}
+    if first_solver is None and adapter.subject != "organic":      # organic holds it itself, with its structures
+        # no model reached the key: a wrong key looks exactly like a very hard question (the author, 2027-01-02)
+        qid = queues.add("unconfirmed_key", adapter.subject, {
+            "chain": cand["edges"], "txs": cand["txs"], "values": values, "stem": stem,
+            "engine_answer": stated_answer(result), "solver_code": getattr(result, "solver_code", None),
+            "members": [{"name": g["name"], "answer": g["final_answer"]} for g in graded]})
+        log({"event": "unconfirmed_key", "chain": cand["edges"], "queue_id": qid})
+        print(f"    ✗ no model reached the key {stated_answer(result)}: held for review ({qid}), not accepted")
+        return {"decision": "drop", "reason": "unconfirmed_key", "graded": graded}
     label = models.DIFFICULTY_LABELS.get(first_solver, "hard_advanced")
     jev_lvl = None
     if label == "advanced":

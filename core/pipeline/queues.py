@@ -7,8 +7,8 @@ Review queues — one file per reason, for the questions code cannot settle.
     objection_unresolved   a council objection neither the gate nor the verifier could settle
     ladder_consensus       every ladder model called gave the same answer and it is not the key (held for review:
                            the key may be wrong, or one trap fooled every model)
-    unconfirmed_key        organic only: accepted by the ladder but no model reached the code's key (held: a wrong
-                           engine step looks exactly like a very hard question)
+    unconfirmed_key        accepted by the ladder but no model reached the code's key (held: a wrong key looks exactly
+                           like a very hard question)
     step_disagreement      organic only: the blind step check (org_step_check.py) did not confirm a reaction step of
                            a drawn scheme (held before any question is written)
     question_flawed        a ladder member objected that the chemistry or data are wrong, or the trace checker found

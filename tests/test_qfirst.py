@@ -493,6 +493,7 @@ class Router(unittest.TestCase):
             self.assertEqual(models.router(), "airouter")
             self.assertEqual(models.route_model("z-ai/glm-5.3-flash"), "zai/glm-5.3-flash")
             self.assertEqual(models.route_model("typesafe/jev-1.14"), "typesafe-ai/jev-1.14.0")
+            self.assertEqual(models.route_model("qwen/qwen3.8-flash"), "alibaba/qwen3.8-flash")
             self.assertEqual(models.route_model("openai/gpt-6-luna"), "openai/gpt-6-luna")
             self.assertEqual(models.decisions_url(), "https://api.airouter.in/v1/decisions")
             self.assertEqual(models.router("microsoft/phi-4"), "openrouter")          # not on airouter
@@ -1428,6 +1429,7 @@ class QuestionFirstFlow(unittest.TestCase):
             mock.patch.object(qf_draw, "FIT_CANDIDATES", 1),            # self.draws counts writing draws
             mock.patch.object(qf_checks, "_level_floor", lambda *a, **k: None),   # tests never call Jev's level check
             mock.patch.object(qfirst, "coherence_problems", lambda stem, *a, **k: []),
+            mock.patch("core.pipeline.question_review.problems", lambda *a, **k: []),   # no paid reviewer
             # never reach the real Jev from a test (the .env key is real): unavailable unless a test says
             mock.patch("core.pipeline.refine.jev_decide", self._jev_down),
             mock.patch("core.pipeline.refine.jev_choose", self._jev_down),
@@ -1464,6 +1466,16 @@ class QuestionFirstFlow(unittest.TestCase):
     def _ladder(self, bottom="9.31"):
         s = [x for _, x in models.LADDER]
         return {s[0]: bottom, s[1]: "8.49", s[2]: "8.49"}
+
+    def test_a_question_no_model_solves_is_held_not_accepted(self):
+        """Three different wrong answers: the key may be wrong, so it waits for review (as organic)."""
+        s = [x for _, x in models.LADDER]
+        self._run(FakeQModels({s[0]: "9.31", s[1]: "7.70", s[2]: "6.10"}))
+        self.assertEqual(self._records(), [])
+        held = queues.load("unconfirmed_key", "physical")
+        self.assertTrue(held)
+        self.assertTrue(held[0]["stem"] and held[0]["solver_code"])
+        self.assertEqual(queues.load("ladder_consensus", "physical"), [])
 
     def test_accepted_with_the_program_as_the_answer_key(self):
         fake = FakeQModels(self._ladder())
@@ -1757,6 +1769,15 @@ class QuestionFirstFlow(unittest.TestCase):
         self.assertEqual(rec["question"].split(" Give the answer")[0], STEM)
         events = [e for c in rec["blackboard"] for e in c["events"] if e["stage"] == "question_rejected"]
         self.assertTrue(any("has to compute" in p for e in events for p in e["problems"]))
+
+    def test_a_flaw_the_review_finds_is_fixed_by_the_writer(self):
+        fake, reviews = FakeQModels(self._ladder()), iter([["missing data at \"20 L\": no temperature. Fix: state it"]])
+        with mock.patch("core.pipeline.question_review.problems", lambda *a: next(reviews, [])):
+            self.assertEqual(self._run(fake), 0)
+        written = [u for role, u in fake.prompts if "Write ONE new numerical question" in u]
+        self.assertEqual(len(written), 2)
+        self.assertIn("no temperature. Fix: state it", written[1])
+        self.assertEqual(len(self._records()), 1)
 
     def test_program_may_use_another_graph_formula(self):
         self.drawn = [117, 130, 1]                  # the program also needs 357 (q = −w) to connect them

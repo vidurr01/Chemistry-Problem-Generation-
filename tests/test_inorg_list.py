@@ -27,7 +27,7 @@ class Values(unittest.TestCase):
 
     def test_left_out_where_books_differ(self):
         self.assertIsNone(R["PH3"]["hybridisation"])                 # unhybridised in JEE (Drago)
-        self.assertNotIn("polarity", R["XeF6"])
+        self.assertIsNone(R["XeF6"]["polarity"])
         self.assertNotIn("polarity", R["NH4+"])                      # ions: no dipole-moment claim
         self.assertNotIn("He2", R)                                   # bond order 0: does not exist
         self.assertNotIn("[Co(NH3)6]2+", R)
@@ -53,15 +53,16 @@ class Draw(unittest.TestCase):
             meets = {s: [R[s][p] == v for p, v in zip(props, values)] for s in L["species"]}
             for s, t in zip(L["species"], L["truth"]):                   # the key: both conditions, by code
                 self.assertEqual(t, all(meets[s]))
-            self.assertTrue(any(m == [True, False] for m in meets.values()), seed)   # half-right traps both ways
-            self.assertTrue(any(m == [False, True] for m in meets.values()), seed)
-            self.assertGreaterEqual(len(L["lookalikes"]), IL.MIN_LOOKALIKES)
+            if len(props) == 2:                                          # half-right species both ways
+                self.assertTrue(any(m == [True, False] for m in meets.values()), seed)
+                self.assertTrue(any(m == [False, True] for m in meets.values()), seed)
+                self.assertGreaterEqual(len(L["lookalikes"]), IL.MIN_LOOKALIKES)
             self.assertTrue(all(sum(meets[s]) == 1 for s in L["lookalikes"]))
             pairs.add(tuple(props))
             stem, res = IL.question(c)
             self.assertEqual(res.answer, k)
             self.assertEqual(res.kind, "count")
-            self.assertIn(" and ", stem.split("the total number of species that ")[1])
+            self.assertEqual(" and " in stem.split("the total number of species that ")[1], len(props) == 2)
         self.assertEqual(pairs, set(IL.PAIRS))
 
     def test_two_condition_stem(self):
@@ -94,6 +95,48 @@ class Draw(unittest.TestCase):
         self.assertTrue(stem.startswith("Among "))
         self.assertIn("Give the answer as an integer.", stem)
         self.assertNotRegex(stem.splitlines()[0], r"[A-Za-z]\d")      # formulas printed with subscripts
+
+
+class UsualRule(unittest.TestCase):
+    """Each list is built on species where the usual rule fails (docs/inorg_trap_rules.md)."""
+
+    def test_where_the_usual_rule_fails(self):
+        for sid, prop, usual in [("[PtCl4]2-", "shape", "tetrahedral"), ("[PdCl4]2-", "magnetism", "paramagnetic"),
+                                 ("[Cu(CN)4]3-", "shape", "square planar"), ("[Ni(CO)4]", "hybridisation", "dsp2"),
+                                 ("[Cu(NH3)4]2+", "magnetism", "diamagnetic"),
+                                 ("[Fe(CN)6]3-", "magnetism", "diamagnetic"),
+                                 ("[RhCl6]3-", "magnetism", "paramagnetic"),
+                                 ("[Cr(H2O)6]3+", "hybridisation", "sp3d2"), ("XeF4", "shape", "tetrahedral"),
+                                 ("XeF2", "hybridisation", "sp"), ("XeF4", "polarity", "polar"),
+                                 ("B2", "magnetism", "diamagnetic"), ("O2", "magnetism", "diamagnetic")]:
+            self.assertEqual(R[sid]["usual"][prop], usual, f"{sid} {prop}")
+            self.assertNotEqual(R[sid]["usual"][prop], R[sid][prop], f"{sid} {prop}")
+
+    def test_where_it_holds(self):
+        for sid, prop in [("[Ni(CN)4]2-", "shape"), ("[NiCl4]2-", "magnetism"), ("[Fe(CN)6]4-", "magnetism"),
+                          ("H2O", "shape"), ("NH3", "hybridisation"), ("N2", "magnetism"), ("NO", "magnetism")]:
+            self.assertEqual(R[sid]["usual"][prop], R[sid][prop], f"{sid} {prop}")
+
+    def test_every_list_needs_it(self):
+        for seed in range(200):
+            L = IL.draw(random.Random(seed))["_list"]
+            usual = [all(R[s]["usual"][p] == v for p, v in zip(L["properties"], L["values"])) for s in L["species"]]
+            wrong = [s for s, u, t in zip(L["species"], usual, L["truth"]) if u != t]
+            self.assertIn(len(wrong), (2, 3), seed)                   # more are preferred (the author, 2027-01-02)
+            self.assertEqual(sorted(wrong), sorted(L["traps"]))
+            self.assertNotEqual(sum(usual), sum(L["truth"]), seed)       # the shortcut gives a wrong total
+            _, res = IL.question({"_list": L})
+            self.assertEqual(next(t for t in res.traps if t["id"] == "usual_rule")["wrong_answer"], sum(usual))
+
+    def test_species_confirmed_from_the_trap_rules(self):
+        for sid, prop, want in [("[Cu(NH3)4]2+", "shape", "square planar"), ("[Cu(NH3)4]2+", "hybridisation", "dsp2"),
+                                ("[AuCl4]-", "shape", "square planar"), ("[NiBr4]2-", "shape", "tetrahedral"),
+                                ("[Mn(CN)6]3-", "magnetism", "paramagnetic"), ("[OsCl6]2-", "magnetism", "paramagnetic"),
+                                ("[Co(C2O4)3]3-", "magnetism", "diamagnetic"), ("[Co(CO)4]-", "shape", "tetrahedral"),
+                                ("SeF4", "shape", "see-saw"), ("KrF2", "shape", "linear"), ("PCl4+", "shape", "tetrahedral")]:
+            self.assertEqual(R[sid][prop], want, f"{sid} {prop}")
+        for sid in ("[NiF6]2-", "[Cd(CN)4]2-"):                          # undecided: never in a list
+            self.assertNotIn(sid, R)
 
 
 class Spread(unittest.TestCase):

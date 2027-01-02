@@ -1,7 +1,7 @@
 """
 Model roster, the router and the one call helper every pipeline stage uses.
 
-OpenRouter first; airouter.in once OpenRouter runs out of credit (see the Router section).
+OpenRouter first; airouter.in when OpenRouter does not work (see the Router section).
 No model checks output from its own family: Gemini designs, writes, refines and words the
 readable solution; DeepSeek extracts; GPT-6 Luna writes the solving program; the ladder (Meta,
 Z.ai, OpenAI) solves; Claude diagnoses; Jev (TypeSafe) judges fit, level and coherence. One overlap
@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import threading
 
-from core.llm import _log_unparseable, call_json, call_with_retry, load_env, parse_json
+from core.llm import TRANSIENT_STATUS, _log_unparseable, call_json, call_with_retry, is_transient, load_env, parse_json
 import ast as _ast
 import json as _json
 import math as _math
@@ -61,6 +61,9 @@ NAME_CHECKER = SOLUTION_CHECKER   # DeepSeek Flash misplaced a locant (4-oxo rea
 # Qwen3.8 Flash solved 49 real JEE questions for $0.256 in calibration, so one reading call is about $0.001-0.003.
 TRACE_CHECKER = "qwen/qwen3.8-flash"
 TRACE_CHECKER_EFFORT = "low"
+# Question reviewers (core/pipeline/question_review.py): is the question itself right? Two, because each found wrong questions
+# the other missed (2027-01-01); Meta and Mistral have no other role here.
+QUESTION_REVIEWERS = ("meta/muse-ember-1.1", "mistralai/mistral-5-flash")
 # Question-first refinement: Jev (TypeSafe AI) decides WHY a too-easy question was easy (one of
 # core/pipeline/refine.CASES); the generator then rewrites it. Served by OpenRouter on its Decisions
 # API (not /chat/completions), with the same OPENROUTER_KEY.
@@ -125,13 +128,13 @@ DIFFICULTY_LABELS = {
 
 ROSTER = {"generator": GENERATOR, "designer": DESIGNER, "refiner": REFINER, "extractor": EXTRACTOR, "coder": CODER,
           "coder_strong": CODER_STRONG, "refine_decider": JEV_MODEL,
-          "solution_writer": SOLUTION_WRITER, "solution_checker": SOLUTION_CHECKER, "trace_checker": TRACE_CHECKER,
+          "solution_writer": SOLUTION_WRITER, "solution_checker": SOLUTION_CHECKER, "trace_checker": TRACE_CHECKER, "question_reviewers": list(QUESTION_REVIEWERS),
           "start_picker": START_PICKER, "name_checker": NAME_CHECKER, "ladder": [slug for _, slug in LADDER]}
 
 
 # ── Router ───────────────────────────────────────────────────────────────────
-# OpenRouter first (fast); airouter.in (UPI billing) when OpenRouter has no key or runs out of credit in this
-# run (HTTP 402), from then on for the rest of the run. Models airouter does not carry always go to
+# OpenRouter first (fast); airouter.in (UPI billing) when OpenRouter does not work (the author, 2027-01-01): no key, a key it
+# refuses (401) or no credit (402), from then on for the rest of the run; any other failure, for that model only. Models airouter does not carry always go to
 # OpenRouter. The roster keeps OpenRouter's model names; route_model() gives airouter's. (2026-11-17:
 # OpenRouter needs an international card; airouter was 4-8x slower per call.)
 ROUTERS = {"openrouter": ("OPENROUTER_KEY", "https://openrouter.ai/api/v1", "https://openrouter.ai/api/alpha/decisions"),
@@ -141,17 +144,17 @@ AIROUTER_NAMES = {"typesafe/jev-1.14": "typesafe-ai/jev-1.14.0", "typesafe/jev-1
                   "meta-llama/llama-3.3-70b-instruct": "meta/llama-3.3-70b",
                   "mistralai/mistral-large-4-0": "mistral/mistral-large-4",
                   "mistralai/mistral-medium-3-5": "mistral/mistral-medium-3.5"}
-AIROUTER_PREFIXES = {"z-ai/": "zai/", "mistralai/": "mistral/", "typesafe/": "typesafe-ai/"}
+AIROUTER_PREFIXES = {"z-ai/": "zai/", "mistralai/": "mistral/", "typesafe/": "typesafe-ai/", "qwen/": "alibaba/"}
 THINKING_OFF: set = set()       # models asked not to think when a call sets no thinking of its own
 THINKING_BUDGET: dict = {}      # model -> thinking tokens, when a call sets no thinking of its own
-AIROUTER_MISSING = {"microsoft/phi-4"}         # "not supported" on airouter (check_models, 2026-11-17)
+AIROUTER_MISSING = {"microsoft/phi-4", "ibm-granite/granite-4.2-8b"}     # not on airouter (2026-11-17; its list, 2027-01-01)
 # On airouter a model it lacks is served by a stand-in: Devstral (the number coder, 7/8 real JEE Advanced
 # questions on OpenRouter) by Qwen3 Coder Next (Alibaba, no other role; 6/8, 1.25 tries, $0.0025 a question,
 # tools/calibrate_coder.py, 2026-11-17). SERVED records which model really answered each roster model.
 AIROUTER_STANDINS = {"mistralai/devstral-2512": "alibaba/qwen3-coder-next"}
 SERVED: dict = {}
-_OPENROUTER_OUT = threading.Event()             # set on a 402: OpenRouter has no credit left this run
-_NOT_ON_OPENROUTER: set = set()                 # models OpenRouter called "not a valid model ID" this run
+_OPENROUTER_OUT = threading.Event()             # set on a 401 or 402: OpenRouter is over for this run
+_NOT_ON_OPENROUTER: set = set()                 # models OpenRouter does not have or failed to serve this run
 
 
 def _real(k: str) -> bool:
@@ -176,8 +179,8 @@ def router(model: str | None = None) -> str:
 _OUT_LOCK = threading.Lock()
 
 
-def openrouter_out() -> bool:
-    """A 402 from OpenRouter: the rest of this run goes to airouter, when there is one to go to. True for
+def openrouter_out(why: str = "is out of credit") -> bool:
+    """A 402 (or 401) from OpenRouter: the rest of this run goes to airouter, when there is one to go to. True for
     EVERY caller while airouter is available (said once): calls in flight together all get the 402, and
     returning False to all but the first made those re-raise it instead of moving to airouter."""
     if not _has("airouter"):
@@ -185,8 +188,22 @@ def openrouter_out() -> bool:
     with _OUT_LOCK:
         if not _OPENROUTER_OUT.is_set():
             _OPENROUTER_OUT.set()
-            print("    [router] OpenRouter is out of credit: airouter.in from here on")
+            print(f"    [router] OpenRouter {why}: airouter.in from here on")
     return True
+
+
+def moves_to_airouter(model: str, e) -> bool:
+    """OpenRouter failed this call (its retries used up): True when the same call now goes to airouter. Not for a request that
+    is wrong itself (400) or a reply we cannot read (ValueError): airouter would do no better."""
+    status = getattr(e, "status_code", None) or getattr(e, "code", None)
+    if status in (401, 402):
+        openrouter_out("is out of credit" if status == 402 else "refused the key")
+    elif _has("airouter") and not isinstance(e, ValueError) and (
+            status == 403 or status in TRANSIENT_STATUS or is_transient(e)
+            or (status == 400 and "not a valid model" in str(e))):
+        _NOT_ON_OPENROUTER.add(model)
+        print(f"    [router] OpenRouter cannot serve {model} ({str(e)[:60]}): airouter.in for it from here on")
+    return router(model) == "airouter"
 
 
 def route_model(model: str, where: str | None = None) -> str:
@@ -229,12 +246,36 @@ def _client(where: str | None = None):
 
 # ── Spend tracking ───────────────────────────────────────────────────────────
 
+FIRST_CALL = 0.03        # USD held for the first call of a role, before its real cost is known
+
+
+class CapReached(RuntimeError):
+    """SPEND.cap leaves no room for another call."""
+
+
 class Spend:
     """Tokens and cost (USD, as OpenRouter reports it) per role for this process."""
 
     def __init__(self):
         self._lock = threading.Lock()
         self.by_role: dict = {}
+        self.cap = None                    # USD; a call that could pass it, with those still running counted, is not started
+        self._running, self._dearest, self._n = {}, {}, 0
+
+    def reserve(self, role: str) -> int:
+        """Before a call: its likely cost (the dearest of its role so far) is held until release()."""
+        with self._lock:
+            likely = self._dearest.get(role, FIRST_CALL)
+            if self.cap is not None and self.total_cost + sum(self._running.values()) + likely > self.cap:
+                raise CapReached(f"{role}: ${self.total_cost:.4f} spent and {len(self._running)} call(s) running, one more could pass "
+                                 f"the cap of ${self.cap:.2f}")
+            self._n += 1
+            self._running[self._n] = likely
+            return self._n
+
+    def release(self, ticket: int) -> None:
+        with self._lock:
+            self._running.pop(ticket, None)
 
     def add(self, role: str, usage) -> None:
         if usage is None:
@@ -245,7 +286,9 @@ class Spend:
             r["calls"] += 1
             r["prompt_tokens"] += get("prompt_tokens") or 0
             r["completion_tokens"] += get("completion_tokens") or 0
-            r["cost"] += float(get("cost") or get("total_cost") or 0.0)     # airouter: total_cost
+            cost = float(get("cost") or get("total_cost") or 0.0)           # airouter: total_cost
+            r["cost"] += cost
+            self._dearest[role] = max(cost, self._dearest.get(role, 0.0))
             self._write_total()
 
     def _write_total(self) -> None:
@@ -275,6 +318,11 @@ SPEND = Spend()
 # Output caps for models whose context window is smaller than a call's default cap
 # (prompt + max_tokens must fit; Phi-4 has 16k in total and does not think at length).
 MAX_OUTPUT_TOKENS = {"microsoft/phi-4": 8000, "meta-llama/llama-4-scout": 8000}
+# Cheap models get no output cap (the author, 2027-01-01): they do not plan their thinking around one, so it only cuts them off
+# before the answer, and the call is paid for nothing. All cost under $1.5 per million output tokens; Gemini and Claude keep theirs,
+# and so does GPT-6 Luna: never cut off since its cap became 12000 (2026-11).
+NO_OUTPUT_CAP = {slug for _name, slug in LADDER} | {*QUESTION_REVIEWERS, TRACE_CHECKER, EXTRACTOR}
+UNCAPPED_TIMEOUT = 300   # seconds such a call may take instead; _client gives every other call 180
 # Models whose providers refuse JSON mode: asked for JSON in the prompt only (parse_json reads it).
 NO_JSON_MODE = {"meta-llama/llama-4-scout"}
 
@@ -397,7 +445,7 @@ def _thought(msg):
 
 
 def _ask_json_with_tools(role, model, asked_for, where, system, user,
-                          max_tokens, temperature, extra, tools, holder):
+                          limit, temperature, extra, tools, holder):
     """Tool-calling loop: execute calculator calls until the model returns its final JSON."""
     _TOOL_MAP = {"calculate": lambda args: _eval_calc(args.get("expression", ""))}
     MAX_TOOL_ROUNDS = 20  # safety limit against infinite loops
@@ -412,7 +460,7 @@ def _ask_json_with_tools(role, model, asked_for, where, system, user,
         # single tool-calls at once!", AkashML and CoreWeave via OpenRouter): 11 of 96 calibration questions got no
         # answer that way on 2026-11-19
         return client.chat.completions.create(model=model, messages=messages, temperature=temperature,
-                                              max_tokens=max_tokens, extra_body=extra, tools=tools,
+                                              **limit, extra_body=extra, tools=tools,
                                               tool_choice=choice, parallel_tool_calls=False)
 
     for _round in range(MAX_TOOL_ROUNDS):
@@ -525,14 +573,25 @@ def _ask_json_with_tools(role, model, asked_for, where, system, user,
     raise ValueError(f"tool-calling loop did not terminate after {MAX_TOOL_ROUNDS} rounds")
 
 
-def ask_json(role: str, model: str, system: str, user: str, *, max_tokens: int = 4000,
+def ask_json(role: str, model: str, system: str, user: str, **kw) -> dict:
+    """_ask_json, within SPEND.cap."""
+    ticket = SPEND.reserve(role)
+    try:
+        return _ask_json(role, model, system, user, **kw)
+    finally:
+        SPEND.release(ticket)
+
+
+def _ask_json(role: str, model: str, system: str, user: str, *, max_tokens: int = 4000,
              temperature: float = 0.2, reasoning_effort: str | None = None, fallbacks=(),
              retry_cut_off: bool = True, reasoning_tokens: int | None = None,
              tools: list | None = None) -> dict:
     """One chat call that must return a JSON object. Transient errors and unusable
     replies are retried (core.llm.call_json); token use and cost go to SPEND[role].
-    If tools is provided, a tool-calling loop runs before the final JSON reply."""
-    max_tokens = min(max_tokens, MAX_OUTPUT_TOKENS.get(model, max_tokens))
+    If tools is provided, a tool-calling loop runs before the final JSON reply.
+    max_tokens is not used for a model in NO_OUTPUT_CAP."""
+    limit = ({"timeout": UNCAPPED_TIMEOUT} if model in NO_OUTPUT_CAP
+             else {"max_tokens": min(max_tokens, MAX_OUTPUT_TOKENS.get(model, max_tokens))})
     asked_for, where = model, router(model)
     on_openrouter = where == "openrouter"
     extra = {"usage": {"include": True}} if on_openrouter else {}
@@ -556,7 +615,7 @@ def ask_json(role: str, model: str, system: str, user: str, *, max_tokens: int =
         for i in range(TOOL_PARSE_RETRIES + 1):
             try:
                 return _ask_json_with_tools(role, model, asked_for, where, system, user,
-                                            max_tokens, temperature, extra, tools, holder)
+                                            limit, temperature, extra, tools, holder)
             except ValueError as e:
                 if i == TOOL_PARSE_RETRIES:
                     raise
@@ -567,8 +626,8 @@ def ask_json(role: str, model: str, system: str, user: str, *, max_tokens: int =
             model=model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             temperature=temperature,
-            max_tokens=max_tokens,
             extra_body=extra,
+            **limit,
             **({} if model in NO_JSON_MODE else {"response_format": {"type": "json_object"}}),
         )
         holder["usage"] = getattr(resp, "usage", None)
@@ -579,15 +638,10 @@ def ask_json(role: str, model: str, system: str, user: str, *, max_tokens: int =
         return resp
 
     try:
-        # with tools too: the same 402 / missing-model switch to airouter below (tool calls skipped it)
+        # with tools too: the same switch to airouter below (tool calls skipped it)
         out = with_tools() if tools else call_json(create, parse_json, label=role, retry_cut_off=retry_cut_off)
     except Exception as e:                          # noqa: BLE001
-        missing = (on_openrouter and getattr(e, "status_code", None) == 400 and _has("airouter")
-                   and "not a valid model" in str(e) and asked_for not in _NOT_ON_OPENROUTER)
-        if missing:                                 # a model only airouter carries (mistral/mistral-large-4)
-            _NOT_ON_OPENROUTER.add(asked_for)
-        if (missing or (on_openrouter and getattr(e, "status_code", None) == 402 and openrouter_out())) \
-                and router(asked_for) == "airouter":
+        if on_openrouter and moves_to_airouter(asked_for, e):
             return ask_json(role, asked_for, system, user, max_tokens=max_tokens, temperature=temperature,
                             reasoning_effort=reasoning_effort, fallbacks=fallbacks, retry_cut_off=retry_cut_off,
                             reasoning_tokens=reasoning_tokens, tools=tools)

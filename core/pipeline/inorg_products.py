@@ -31,16 +31,6 @@ from core.engine.inorganic import properties as P
 from core.engine.inorganic import species as S
 from core.pipeline import inorg_list as IL
 
-# central atoms whose halides and oxides are ionic or polymeric solids (SnCl2 chains, PbCl2, AlCl3 dimer, BeCl2
-# chains): VSEPR of the lone molecule is not what a book asks of the solid product, so no geometry or
-# hybridisation claim on them (live run 4, 2026-11-24: PbCl2 "sp2" vs "sp3" split the solvers)
-METAL_CENTRES = {"Be", "Mg", "Al", "Ga", "In", "Tl", "Sn", "Pb", "Bi"}
-# products whose geometry / hybridisation code gets wrong or JEE would not ask (blind audit of 2026-11-24,
-# tools/audit_inorg_props.py, ruled by the author): [Cu(NH3)4]2+ is square planar in JEE but d9 gives
-# tetrahedral; PH4Br is read as one molecule, not PH4+ Br-; N2O's central atom is taken as O (and N is named
-# twice); SbOCl is a layered solid
-NO_SHAPE = {"[Cu(NH3)4]SO4", "[Cu(NH3)4]2+", "PH4Br", "N2O", "SbOCl"}
-
 # reactions in the list: 4 to 5 since 2026-11-26 (was 6 to 8; real papers 4 to 8). Live review round 3: seven
 # reactions made part of the difficulty the length (one slip changes the count), which the reviewer does not want
 # rewarded; the hard part must be the designed traps (MIN_TRAP_ROWS of them). hp_2 with 5 had ONE trap.
@@ -178,7 +168,8 @@ def _reaction(e):
     if _COLOUR_PAIR.search(str(e.get("conditions") or "")):
         return None                                # two conditions, two products: no single answer
     prod = S.to_formula_charge(e["to"])[0]
-    if prod == S.to_formula_charge(e["from"])[0]:      # FeSO4·7H2O -> FeSO4: the start names the product
+    # FeSO4·7H2O -> FeSO4, MnO4- -> MnO42-: the start names the product (Fe3+ -> Fe2+ does not)
+    if prod == S.to_formula_charge(e["from"])[0] and not re.fullmatch(r"[A-Z][a-z]?", prod):
         return None
     leak = re.compile(r"(?<![A-Za-z0-9(\[])" + re.escape(prod) + r"(?![A-Za-z0-9([])")
     if any(leak.search(_flat(r)) for r in reagents):
@@ -203,10 +194,6 @@ def _pool(graph_edges):
             if key is None:
                 continue
             el, text = focus(e["to"], key), _reaction(e)
-            if fam in ("geometry", "hybridisation") and (el in METAL_CENTRES or e["to"].split("·")[0] in NO_SHAPE):
-                continue                           # Al(OH)3 came in as an oxoacid (central_shape): same rule
-            if fam == "hybridisation" and e["to"] in IL.NO_HYBRID:
-                continue
             if el and text:
                 out[fam].append({"edge": e, "key": key, "value": props[key], "element": el, "text": text})
     return out
@@ -238,6 +225,81 @@ def variant_edges(path=None) -> list:
                         **({"ask": o["ask"]} if o.get("ask") else {}),
                         **({"naive": o["naive"], "naive_why": o.get("why", "")} if o.get("naive") else {})})
     return out
+
+
+def made_too(edge) -> set:
+    """Every product in the stored equation of a reaction, its own product aside."""
+    right = str(edge.get("equation") or "→").split("→")[1]
+    return {re.sub(r"^\d+(?=[A-Z\[(])", "", x.strip()) for x in right.split(" + ")} - {edge["to"], ""}
+
+
+def unclear(edge, element=None) -> set:
+    """Other products of a reaction that "the product" could mean as well: they hold every element we name ours by (N for NO beside
+    Cu(NO3)2; not SnCl4 beside CuCl), or the one element a question is about."""
+    els = lambda sid: set(parse_formula(S.to_formula_charge(sid)[0].split("·")[0])[0]) - {"O", "H"}
+    try:
+        mine = {element} if element else els(edge["to"])
+        return {x for x in made_too(edge) if mine and mine <= els(x)}
+    except (EngineError, ValueError, IndexError):
+        return set()
+
+
+def trap_reactions(path=None) -> list:
+    """Reactions of real JEE questions that the concept book lacks, and reactions of the book with exact conditions where its own
+    were open to another product ("fix_..."). Each has its tempting wrong product, most a balanced equation."""
+    return [{"tx_ids": [], **r} for r in _load_variants(path).get("reactions", [])]
+
+
+HARD_BELOW = 20          # % of students with full marks; a trap of a question that more got right is an easy one
+_RESULTS = {}
+# our 2025 paper 2 questions 8 to 16 are copies of paper 1, with the results of the real ones (docs/jee_key_check_2027-01-02.md)
+_NOT_THEIRS = {f"2025P2_Q{n}" for n in range(8, 17)}
+
+
+def student_answers(source) -> tuple | None:
+    """(% with full marks, % wrong) of the real JEE Advanced question a source names, of several the one fewest got right; None: not
+    known. The % wrong is None where the stored counts do not add up (several-right questions of 2022)."""
+    if not _RESULTS:
+        import glob
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for f in glob.glob(os.path.join(root, "data", "jee_advanced", "*.json")):
+            with open(f, encoding="utf-8") as h:
+                for q in json.load(h).get("questions") or ():
+                    p = q.get("performance_data") or {}
+                    if p.get("percent_full_marks") is not None:
+                        counts = sum(p.get(k) or 0 for k in ("not_attempted", "full_marks", "partial_marks", "wrong_response"))
+                        _RESULTS[q["id"].replace("_Chem", "")] = (float(p["percent_full_marks"]), p["percent_wrong_response"]
+                                                                  if abs(counts - p["total_candidates"]) < 0.01 * counts else None)
+        _RESULTS.update({i: (q["full"], q["wrong"]) for i, q in _load_variants().get("real_questions_not_stored", {}).items() if i != "_about"})
+    ids = {f"{y}{p}_{q}" for y, p, q in re.findall(r"(20\d\d) ?(P\d) ?_?(?:Chem_)?(Q\d+)", str(source))}       # also "2021 P2 Q9"
+    got = [_RESULTS[i] for i in ids - _NOT_THEIRS if i in _RESULTS]
+    return min(got, key=lambda g: g[0]) if got else None
+
+
+def student_result(source) -> float | None:
+    """The lowest share of students (%) with full marks among the real JEE Advanced questions a source names; None: not known."""
+    got = student_answers(source)
+    return got and got[0]
+
+
+def level(source) -> str:
+    """"proven": a trap of a question few students got right; "unmeasured": of a JEE Advanced question without student results;
+    "easy": measured and not hard, or not from JEE Advanced (until 2027-01-02 every JEE Advanced trap was called hard)."""
+    full = student_result(source)
+    if full is not None:
+        return "proven" if full < HARD_BELOW else "easy"
+    return "unmeasured" if "JEE Advanced 20" in str(source) else "easy"
+
+
+def trap_sources(path=None) -> dict:
+    """{reaction id: the JEE Advanced question its trap comes from}."""
+    return {**{r["id"]: r["source"] for r in trap_reactions(path) if r["source"].startswith("JEE Advanced")},
+            **{k: v for k, v in _load_variants(path).get("hard", {}).items() if k != "_about"}}
+
+
+def hard_traps(path=None) -> set:
+    """Ids of the reactions whose trap counts as a hard one: proven by student results, or not measured."""
+    return {i for i, source in trap_sources(path).items() if level(source) != "easy"}
 
 
 def with_naive(graph_edges, path=None) -> list:
@@ -413,8 +475,52 @@ def question(cand):
 
 # ── the blind product check ──────────────────────────────────────────────────
 
+_NOTE = re.compile(r"(?:^|(?<= ))\((?!or )(?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)(?=[\s,;]|$)")   # " (disproportionation)", not "Ca(OH)2"
+
+
+def _atoms(formula: str) -> set:
+    """The elements of a formula without its water of crystallisation; empty when it is not a formula."""
+    try:
+        return set(parse_formula(S.to_formula_charge(_plain(formula))[0])[0])
+    except (EngineError, ValueError, IndexError):
+        return set()
+
+
+def formulas_in(text: str) -> list:
+    """The formulas of one side of a concept-book reaction: "2Xe + XeO₃ + 12HF" -> Xe, XeO3, HF. Notes in brackets and words
+    are skipped, "(or CO₂ + 4H₂)" is read, and "... from CuO + H₂SO₄" names no product."""
+    out = []
+    for w in re.split(r"[\s,;]+", _NOTE.sub(" ", text).split(" from ")[0]):
+        w = re.sub(r"^[(\d./]+(?=[A-Z\[(])", "", w).strip("↓↑.")
+        w = _plain(w[:-1] if w.count(")") > w.count("(") else w)
+        if _atoms(w):
+            out.append(w)
+    return out
+
+
+def clashing(sid: str, named: str, formulas: list) -> list:
+    """Those of the formulas that "the product containing <named>" ("Xe", "Cu and N") would also fit, besides sid itself."""
+    want = {x for x in named.split(" and ") if x}
+    return [f for f in formulas if want and want <= _atoms(f) and not same_species(sid, f, None)]
+
+
+def source_products(edge, named: str, sources: list) -> dict:
+    """What the concept book says of the edge's other products. The graph keeps one product of each reaction. "others": those the
+    question's wording would fit too. "source_complete": every element put in comes out in a product it names, so nothing
+    was left out ("2Ag + gluconic acid" is not); otherwise the blind check is asked (inorg_qfirst.check_products)."""
+    mine = [sources[t] for t in edge["tx_ids"] if sources[t]["reagents"] == edge["reagents"]]   # an edge can join two reactions
+    made = [f for s in mine for f in formulas_in(s["to"])]
+    put_in = set().union(*(_atoms(f) for x in [edge["from"], *edge["reagents"]] for f in formulas_in(x)))
+    return {"others": list(dict.fromkeys(clashing(edge["to"], named, made))),
+            "source_complete": not mine or put_in <= set().union(*map(_atoms, made))}   # no source: a salt dissolving
+
+
 def same_species(sid: str, formula, charge) -> bool:
-    """The graph's species and the checker's (formula, charge) are the same: same atoms and charge."""
+    """The graph's species and the checker's (formula, charge) are the same: same atoms and charge. Na2ZnO2 is Na2[Zn(OH)4]: books
+    write the hydroxo complex also without its two H2O."""
+    dry = re.sub(r"\[([A-Z][a-z]?)\(OH\)4\]", r"\1O2", str(sid))
+    if dry != sid and same_species(dry, formula, charge):
+        return True
     try:
         body, q = S.to_formula_charge(sid)
         want = parse_formula(body)[0]
@@ -444,7 +550,7 @@ def same_answer(row, formula, charge) -> bool:
         ent = [re.sub(r"\]1([+-])$", r"]\1", S._complex_text(x) or "") for x in (row["edge"]["to"], sid)]
         if ent[0] or ent[1]:
             return bool(ent[0]) and ent[0] == ent[1]
-        ours, theirs = S.askable(row["edge"]["to"]), S.askable(sid)
+        ours, theirs = S.known(row["edge"]["to"]), S.known(sid)
         el = row["element"]
 
         def ox(x, props):                          # a 3d metal: its d electrons fix its oxidation state
@@ -515,7 +621,7 @@ def other_form(row, formula, charge) -> bool:
         n = diff.get("O", 0)
         if any(v for el, v in diff.items() if el not in ("H", "O")) or diff.get("H", 0) != 2 * n:
             return False
-        pa = S.askable(ours)
+        pa = S.known(ours)
         el = row["element"]
         keys = FAMILIES[row["family"]][0] + _EXTRA_KEYS.get(row["family"], ())
         va = next((pa[k] for k in keys if k in pa), None)
@@ -523,7 +629,7 @@ def other_form(row, formula, charge) -> bool:
             return False
         for alt in _bracketed(formula, charge):
             try:
-                pb = S.askable(alt)
+                pb = S.known(alt)
             except (EngineError, ValueError, TypeError, IndexError, KeyError):
                 continue
             vb = next((pb[k] for k in keys if k in pb), None)

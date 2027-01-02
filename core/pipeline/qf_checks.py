@@ -11,6 +11,7 @@ import os
 import re
 
 from core import answers
+from core.engine import sandbox
 from core.pipeline import gate
 from core.pipeline.qf_draw import calibration_path
 from core.pipeline.qf_text import _scaled_equal, _trivial, stated_numbers, too_close_to_past
@@ -453,6 +454,20 @@ def rate_unit_problems(stem: str, trace) -> list:
                     f"give the higher-order constant in a concentration unit (L mol⁻¹ s⁻¹, giving K_c) or a pressure "
                     f"unit (atm⁻¹ s⁻¹, giving K_p), and use K accordingly"]
     return []
+
+
+# The answer may move this much when one stated value moves within its third significant figure. Of 33 physical questions of
+# the 138 set, 31 move at most 4.8 %; the two above are 233850 (12 %, marked wrong for it) and 140202 (15 %).
+MAX_ROUNDING_SPREAD = 0.08
+
+
+def rounding_problems(code: str, preset: dict, answer) -> list:
+    """A student who rounds a stated value normally must still reach the key (233850: Ka 3.70e-4 to 4.51e-4)."""
+    r = sandbox.rounding_spread(code, preset, answer)
+    if r.get("spread", 0) <= MAX_ROUNDING_SPREAD:
+        return []
+    return [f"the answer moves by {r['spread']:.0%} when the stated value '{r['name']}' is rounded normally; choose values or "
+            f"a set-up where the answer does not rest on a small difference between two large numbers"]
 
 
 def trace_problems(run: dict, asks: str, stem: str = "") -> list:

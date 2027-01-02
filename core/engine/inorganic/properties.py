@@ -239,6 +239,8 @@ def _strong(field: str, metal: str, ox: int) -> bool:
         return ox >= 3
     if field == "h2o":                          # [Co(H2O)6]3+ is low spin
         return ox >= 3 and metal == "Co"
+    if metal == "Ni" and ox == 4:               # Ni4+ pairs its electrons even with F-: K2[NiF6] is diamagnetic
+        return True
     return False
 
 
@@ -246,7 +248,7 @@ def complex_info(text: str, geometry: str | None = None) -> dict:
     """Valence-bond and crystal-field description of a coordination entity, JEE conventions:
     octahedral low spin with a strong-field ligand, or always for 4d/5d metals, Co3+ low spin except with F-;
     tetrahedral always high spin; four-coordinate d8 with a strong-field ligand (or Pd2+, Pt2+, Au3+) square
-    planar. Mixed ligands: low spin if any strong-field ligand (the JEE simplification)."""
+    planar, and [Cu(NH3)4]2+ too although d9 (JEE Advanced 2014 P1 Q34). Mixed ligands: low spin if any strong-field ligand (the JEE simplification)."""
     metal, ligands, charge = parse_complex(text)
     if not is_transition(metal):
         raise EngineError(f"{metal} is not a transition metal")
@@ -264,6 +266,7 @@ def complex_info(text: str, geometry: str | None = None) -> dict:
             geometry = "octahedral"
         elif cn == 4:
             planar = d == 8 and (strong or metal in ("Pd", "Pt") or (metal == "Au" and ox == 3))
+            planar = planar or (metal == "Cu" and ox == 2 and set(ligands) == {"NH3"})
             geometry = "square planar" if planar else "tetrahedral"
         elif cn == 2:
             geometry = "linear"

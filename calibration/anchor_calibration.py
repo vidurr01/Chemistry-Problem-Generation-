@@ -31,7 +31,6 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
-from openai import OpenAI
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -44,13 +43,8 @@ _ROOT = os.path.dirname(_HERE)
 _ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
-from core.llm import call_json, load_env, parse_json, write_json_atomic  # noqa: E402
-
-load_env()   # repo-root .env → os.environ
-
-OPENROUTER_KEY = os.environ.get("OPENROUTER_KEY", "")
-if not OPENROUTER_KEY:
-    print("ERROR: no OPENROUTER_KEY in .env"); sys.exit(1)
+from core import models                                         # noqa: E402  (reads .env; OpenRouter, else airouter)
+from core.llm import write_json_atomic                          # noqa: E402
 
 # Strong solver = a reasoning-grade model via OpenRouter. (SambaNova's gpt-oss-120b was
 # capacity-blocked with persistent 429s, and 405B is not served on any available
@@ -79,9 +73,6 @@ def results_path(strong_model: str) -> str:
     tag = re.sub(r"[^a-z0-9]+", "_", strong_model.split("/")[-1].lower()).strip("_")
     mains = "_mains" if QSET == "mains" else ""
     return os.path.join(_HERE, f"anchor_calibration_results_{tag}{mains}{'_council' if COUNCIL_MODE else ''}.json")
-
-def openrouter_client():
-    return OpenAI(api_key=OPENROUTER_KEY, base_url="https://openrouter.ai/api/v1")
 
 # ── data ──────────────────────────────────────────────────────────────────────
 _NUM_RE = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
@@ -192,24 +183,12 @@ def solve_strong(q):
         from core.pipeline import stages
         return stages._solve(STRONG_MODEL, q["question_text"] +
                              "\n\n(The answer is a single numerical value.)")
-    return call_json(lambda: openrouter_client().chat.completions.create(
-        model=STRONG_MODEL,
-        messages=[{"role": "system", "content": "You are an expert chemist. Output JSON only."},
-                  {"role": "user", "content": blind_prompt(q, True)}],
-        response_format={"type": "json_object"},
-        temperature=0.0,
-        max_tokens=2500,   # reasoning model needs room before the JSON
-    ), parse_json, retries=6, base_wait=8, label="OpenRouter")
+    return models.ask_json("strong", STRONG_MODEL, "You are an expert chemist. Output JSON only.", blind_prompt(q, True),
+                           temperature=0.0, max_tokens=2500)   # reasoning model needs room before the JSON
 
 def solve_weak(q):
-    return call_json(lambda: openrouter_client().chat.completions.create(
-        model=WEAK_MODEL,
-        messages=[{"role": "system", "content": "You are a chemistry undergraduate. Output JSON only."},
-                  {"role": "user", "content": blind_prompt(q, False)}],
-        response_format={"type": "json_object"},
-        temperature=0.0,
-        max_tokens=1200,
-    ), parse_json, retries=6, base_wait=8, label="OpenRouter")
+    return models.ask_json("weak", WEAK_MODEL, "You are a chemistry undergraduate. Output JSON only.",
+                           blind_prompt(q, False), temperature=0.0, max_tokens=1200)
 
 
 def graded_correct(model_ans, ref: float) -> bool:
@@ -299,6 +278,8 @@ def main():
                     help="re-score the saved answers in this model's results file with the current "
                          "answer keys and grader (no API calls); excluded questions are dropped")
     args = ap.parse_args()
+    if not args.regrade and not models.key_is_set():
+        sys.exit("ERROR: no OPENROUTER_KEY or AIROUTER_KEY in .env")
     global COUNCIL_MODE, QSET, YEARS
     COUNCIL_MODE = args.council
     QSET = args.qset
